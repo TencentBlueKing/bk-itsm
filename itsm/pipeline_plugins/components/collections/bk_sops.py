@@ -26,7 +26,20 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 import logging
 import time
 
-from itsm.component.constants import SYSTEM_OPERATE, TRANSITION_OPERATE, NODE_FAILED
+from django.conf import settings
+
+from itsm.component.constants import (
+    ASSIGN_LEADER,
+    CMDB,
+    GENERAL,
+    NODE_FAILED,
+    ORGANIZATION,
+    PERSON,
+    STARTER,
+    STARTER_LEADER,
+    SYSTEM_OPERATE,
+    TRANSITION_OPERATE,
+)
 from itsm.ticket.serializers import StatusSerializer
 from itsm.ticket.models import Ticket, TicketGlobalVariable
 from pipeline.component_framework.component import Component
@@ -143,6 +156,68 @@ class BkOpsService(ItsmBaseService):
             api_result.get("data"),
         )
 
+    # 仅这些类型能解析出真实用户名；VARIABLE/IAM 等返回变量名或角色标识，不可用
+    OPERATOR_RESOLVABLE_TYPES = {
+        PERSON,
+        GENERAL,
+        CMDB,
+        ORGANIZATION,
+        STARTER,
+        STARTER_LEADER,
+        ASSIGN_LEADER,
+    }
+
+    @classmethod
+    def resolve_operator(cls, current_node, state_id, fallback_operator=None):
+        """解析 SOPS API 账号，返回 (operator, processors_str)"""
+        system_account = getattr(settings, "SYSTEM_USE_API_ACCOUNT", "admin")
+
+        raw_processors = []
+        processors_type = current_node.processors_type
+        if processors_type in cls.OPERATOR_RESOLVABLE_TYPES:
+            if processors_type == PERSON:
+                raw_processors = [
+                    p.strip()
+                    for p in (current_node.processors or "").strip(",").split(",")
+                    if p.strip() and p.strip() != "system"
+                ]
+            else:
+                try:
+                    from itsm.role.models import UserRole
+
+                    resolved = UserRole.get_users_by_type(
+                        current_node.ticket.bk_biz_id,
+                        processors_type,
+                        current_node.processors,
+                        current_node.ticket,
+                    )
+                    raw_processors = [
+                        u for u in (resolved or []) if u and u.isascii() and u != "system"
+                    ]
+                except Exception as error:
+                    logger.warning(
+                        "[bk_sops] state_id=%s 角色解析异常, processors_type=%s, processors=%s, error=%s",
+                        state_id,
+                        processors_type,
+                        current_node.processors,
+                        error,
+                    )
+
+        operator = fallback_operator or next((u for u in raw_processors if u != "system"), None)
+        if not operator:
+            operator = system_account
+            logger.warning(
+                "[bk_sops] state_id=%s 无法解析处理人, processors_type=%s, processors=%s, 回退系统账号=%s",
+                state_id,
+                processors_type,
+                current_node.processors,
+                operator,
+            )
+
+        # 通知接收人保留全部处理人；无法解析时用 operator（避免通知无人可发）
+        processors = ",".join(raw_processors) or operator
+        return operator, processors
+
     def prepare_task_params(self, state, ticket, sops_info):
         values = ticket.get_output_fields(return_format="dict", need_display=True)
         if sops_info["bk_biz_id"]["value_type"] == "variable":
@@ -220,20 +295,8 @@ class BkOpsService(ItsmBaseService):
         data.set_outputs("params_sops_result_%s" % state_id, False)
         current_node = ticket.node_status.get(state_id=state_id)
 
-        # 从节点配置的处理人中取 operator
-        # PERSON 类型直接读 processors 字段（避免 get_processors() 对自动节点返回"系统自动处理"中文）
-        # 其他类型（GENERAL/CMDB 等）调用 get_processors() 解析角色后过滤中文
-        if current_node.processors_type == "PERSON":
-            raw_processors = [p.strip() for p in current_node.processors.strip(",").split(",") if p.strip()]
-        else:
-            raw_processors = [u for u in current_node.get_processors() if u and u.isascii()]
-        processors = ",".join(raw_processors)
-        operator = next((u for u in raw_processors if u and u != "system"), None)
-        if not operator:
-            raise ValueError(
-                "标准运维节点[state_id={}]未配置处理人，请检查节点配置".format(state_id)
-            )
-        logger.info("[bk_sops] operator resolved: %s (raw_processors: %s)", operator, raw_processors)
+        operator, processors = self.resolve_operator(current_node, state_id)
+        logger.info("[bk_sops] operator resolved: %s (processors: %s)", operator, processors)
         data.set_outputs("operator", operator)
 
         error_message_template = "标准运维任务【{name}】执行失败，失败信息 {detail_message}"
@@ -426,22 +489,9 @@ class BkOpsService(ItsmBaseService):
         ticket = Ticket.objects.get(id=parent_data.inputs.ticket_id)
         current_node = ticket.node_status.get(state_id=state_id)
 
-        # 从节点配置的处理人中取 operator
-        # PERSON 类型直接读 processors 字段（避免 get_processors() 对自动节点返回"系统自动处理"中文）
-        # 其他类型（GENERAL/CMDB 等）调用 get_processors() 解析角色后过滤中文
-        if current_node.processors_type == "PERSON":
-            raw_processors = [p.strip() for p in current_node.processors.strip(",").split(",") if p.strip()]
-        else:
-            raw_processors = [u for u in current_node.get_processors() if u and u.isascii()]
-        processors = ",".join(raw_processors)
-        operator = data.outputs.get("operator") or next(
-            (u for u in raw_processors if u and u != "system"),
-            None,
+        operator, processors = self.resolve_operator(
+            current_node, state_id, data.outputs.get("operator")
         )
-        if not operator:
-            raise ValueError(
-                "标准运维节点[state_id={}]未配置处理人，请检查节点配置".format(state_id)
-            )
 
         sops_result, created = TicketGlobalVariable.objects.get_or_create(
             key="sops_result_" + str(state_id),
