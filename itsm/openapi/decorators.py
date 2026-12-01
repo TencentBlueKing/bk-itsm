@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-import traceback
+
 from functools import wraps
 
-from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from django.utils.translation import gettext as _
 
@@ -95,7 +95,7 @@ def catch_openapi_exception(view_func):
                 }
             )
         except ServerError as e:
-            # 捕捉drf序列化检验的自定义错误
+            # 同时捕获 DRF 原生校验异常及项目自定义子类，保留具体校验原因。
             return Response(
                 {
                     "result": False,
@@ -104,7 +104,7 @@ def catch_openapi_exception(view_func):
                     "message": e.message,
                 }
             )
-        except DRFValidationError as e:
+        except ValidationError as e:
             # 捕捉drf序列化检验原始错误（父类，兼容自定义 ValidationError 子类）
             return Response(
                 {
