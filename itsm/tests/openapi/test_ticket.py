@@ -113,7 +113,9 @@ class TicketOpenTest(TestCase):
         self.assertFalse(
             CallbackToken.verify("v2:{}.{}".format(body, "0" * 64))["is_passed"]
         )
-        self.assertFalse(CallbackToken.verify(token[:-1] + "0")["is_passed"])
+        # 最后一位可能本来就是 0，直接替换成 0 会变成未篡改；确定性翻转一位
+        tampered_last_char = "0" if token[-1] != "0" else "1"
+        self.assertFalse(CallbackToken.verify(token[:-1] + tampered_last_char)["is_passed"])
         self.assertFalse(CallbackToken.verify(settings.APP_CODE)["is_passed"])
 
     def test_callback_token_should_not_leak_secret(self):
