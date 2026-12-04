@@ -28,6 +28,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 # """
 import traceback
 
+from django.core.exceptions import RequestDataTooBig
 from django.http import Http404
 from django.utils.translation import gettext as _
 from rest_framework import status
@@ -57,6 +58,17 @@ def exception_handler(exc, context):
         app自定义异常
     """
     data = {"result": False, "data": None}
+    if isinstance(exc, RequestDataTooBig):
+        return Response(
+            {
+                "result": False,
+                "code": ResponseCodeStatus.VALIDATE_ERROR,
+                "message": _("请求体过大，请减少提交的数据量"),
+                "data": {},
+            },
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+
     if isinstance(exc, AuthFailedException):
         # 权限中心校验异常, 直接抛出
         raise exc
