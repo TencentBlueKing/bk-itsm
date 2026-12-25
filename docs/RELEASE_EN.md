@@ -1,5 +1,16 @@
 # Changelog
 
+## [Version: 2.8.2] - 2026-12-25
+【Improved】Added support for CMDB V7.3 by removing bk_supplier_account from CMDB requests, updating built-in API definitions, and handling existing API configurations and node calls
+【Security】Tightened access controls for ticket lists, ticket details, tasks, and remarks, with improved OpenAPI authentication coverage and IAM authorization result caching
+【Security】Restricted ticket meta fields and request headers, and strengthened callback URL validation, domain whitelisting, and callback token protection
+【Security】Rejected executable script fragments injected through request bodies in the API debugging endpoint and strengthened filesystem access boundaries for attachment downloads
+【Feature】Added ticket ownership checks for newly uploaded attachments and reuse by the uploader when resubmitting tickets, with improved attachment binding, initialization after transaction commit, and workflow startup handling
+【Fix】Fixed business error codes and error messages for OpenAPI parameter validation failures, and restored the ticket operator fallback after the attachment changes
+【Improved】Migrated the application descriptor to the PaaS v3 specification, adjusted process resource settings, and fixed S-Mart packaging compatibility
+【Fix】Adjusted the pip version and removed an optional C extension dependency to resolve dependency installation failures in build environments without gcc
+【Improved】Added dependency lockfiles for PC and mobile frontends and pinned mobile Vue and compiler versions to improve build consistency
+
 ## [Version: 2.8.1] - 2026-10-22
 【Improved】Migrated Standard Operations (SOPS) API calls from ESB to API Gateway, with improved support for development, testing, and production environments and better request logging
 【Improved】Added automatic retries for SOPS task status polling on network timeouts, connection failures, and certain gateway errors to reduce node failures caused by transient issues

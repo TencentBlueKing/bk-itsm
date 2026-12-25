@@ -1,5 +1,5 @@
 specVersion: 3
-appVersion: 2.8.1
+appVersion: 2.8.2
 app:
   region: default
   bkAppCode: bk_itsm
