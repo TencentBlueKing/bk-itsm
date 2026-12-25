@@ -39,7 +39,6 @@
             "isreadonly", 
             "bk_property_id", 
             "unit", 
-            "bk_supplier_account", 
             "isonly", 
             "isrequired", 
             "bk_property_name", 
@@ -199,7 +198,6 @@
         "bk_property_type", 
         "bk_obj_id", 
         "bk_property_id", 
-        "bk_supplier_account", 
         "bk_property_name"
       ], 
       "type": "object", 
@@ -244,11 +242,6 @@
           "default": "default", 
           "type": "string", 
           "description": "\u5b57\u6bb5\u5206\u680f\u7684\u540d\u5b57"
-        }, 
-        "bk_supplier_account": {
-          "default": "0", 
-          "type": "string", 
-          "description": "\u5f00\u53d1\u5546\u8d26\u53f7"
         }, 
         "bk_property_name": {
           "default": "", 

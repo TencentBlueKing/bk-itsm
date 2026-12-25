@@ -340,9 +340,7 @@ class UserRole(ObjectManagerMixin, Model):
 
         try:
             # 查询通用角色列表
-            res = client_backend.cc.search_object_attribute(
-                {"bk_obj_id": "biz", "bk_supplier_account": "0"}
-            )
+            res = client_backend.cc.search_object_attribute({"bk_obj_id": "biz"})
             roles = {
                 item["bk_property_id"]: item["bk_property_name"]
                 for item in res

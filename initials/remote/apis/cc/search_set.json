@@ -47,7 +47,6 @@
                   "bk_set_env", 
                   "default", 
                   "create_time", 
-                  "bk_supplier_account", 
                   "bk_set_id", 
                   "bk_set_desc", 
                   "bk_parent_id", 
@@ -216,11 +215,6 @@
           "type": "object", 
           "description": "\u67e5\u8be2\u5b57\u6bb5\uff0c\u6240\u6709\u5b57\u6bb5\u5747\u4e3aset\u5b9a\u4e49\u7684\u5b57\u6bb5\uff0c\u8fd9\u4e9b\u5b57\u6bb5\u5305\u62ec\u9884\u7f6e\u5b57\u6bb5\uff0c\u4e5f\u5305\u62ec\u7528\u6237\u81ea\u5b9a\u4e49\u5b57\u6bb5", 
           "properties": {}
-        }, 
-        "bk_supplier_account": {
-          "default": "0", 
-          "type": "string", 
-          "description": "\u5f00\u53d1\u5546\u8d26\u53f7"
         }
       }
     }

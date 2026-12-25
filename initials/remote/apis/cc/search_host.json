@@ -73,7 +73,6 @@
                       "bk_sn", 
                       "bk_os_type", 
                       "bk_mac", 
-                      "bk_supplier_account", 
                       "bk_cpu_module"
                     ], 
                     "type": "object", 

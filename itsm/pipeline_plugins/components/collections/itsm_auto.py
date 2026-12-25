@@ -48,6 +48,7 @@ from itsm.component.constants import (
 )
 from itsm.component.esb.backend_component import bk
 from itsm.component.utils.basic import list_by_separator
+from itsm.component.utils.cmdb import prepare_cmdb_request, prepare_cmdb_schema
 from itsm.component.utils.conversion import (
     build_conditions_by_mako_template,
     build_params_by_mako_template,
@@ -116,7 +117,7 @@ class AutoStateService(ItsmBaseService):
             )
 
     @staticmethod
-    def build_query_params(ticket, query_params, schema, method="POST"):
+    def build_query_params(ticket, query_params, schema, method="POST", api_config=None):
         # 引用变量，变量写入
         params = {
             "params_{}".format(key): value
@@ -159,7 +160,16 @@ class AutoStateService(ItsmBaseService):
                 return False, _("请求参数转换异常，详细信息： %s") % str(str(e))
 
             try:
-                jsonschema.validate(build_query_params, schema)
+                api_config = api_config or {}
+                validation_params = prepare_cmdb_request(
+                    build_query_params,
+                    api_config.get("system_code", ""),
+                    api_config.get("path", ""),
+                )
+                validation_schema = prepare_cmdb_schema(
+                    schema, api_config.get("system_code", ""), api_config.get("path", "")
+                )
+                jsonschema.validate(validation_params, validation_schema)
             except Exception as e:
                 logger.exception(
                     f"[auto_state][{ticket.id}] validate exception:"
@@ -362,7 +372,7 @@ class AutoStateService(ItsmBaseService):
             else api_config["query_params"]
         )
         result, query_params = self.build_query_params(
-            ticket, schedule_query_params, schema, remote_api.method
+            ticket, schedule_query_params, schema, remote_api.method, api_config=api_config
         )
 
         logger.info(

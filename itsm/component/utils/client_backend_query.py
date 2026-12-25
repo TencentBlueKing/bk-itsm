@@ -106,7 +106,7 @@ def get_group(biz_group_conf, group_enum):
     """
 
     # 再获取分组的模块信息
-    params = {"bk_supplier_account": 0, "bk_obj_id": biz_group_conf["biz_obj_id"]}
+    params = {"bk_obj_id": biz_group_conf["biz_obj_id"]}
     try:
         search_group_list = client_backend.cc.search_inst(params).get("info")
     except ComponentCallError as error:
@@ -155,9 +155,7 @@ def get_attr_enum(bk_obj_id, enum_bk_property_id):
     :param enum_bk_property_id: 枚举属性的bk_property_id
     """
     enum = {}
-    attrs = client_backend.cc.search_object_attribute(
-        {"bk_obj_id": bk_obj_id, "bk_supplier_account": "0"}
-    )
+    attrs = client_backend.cc.search_object_attribute({"bk_obj_id": bk_obj_id})
     for attr in attrs:
         if attr["bk_property_id"] == enum_bk_property_id:
             enum = {value["id"]: value["name"] for value in attr["option"]}
@@ -416,7 +414,6 @@ def get_components(system_names):
 
 def get_group_next_data(bk_obj_id, bk_inst_id):
     params = {
-        "bk_supplier_account": "0",
         "bk_obj_id": bk_obj_id,
         "bk_inst_id": bk_inst_id,
     }

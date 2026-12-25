@@ -43,11 +43,6 @@
                             "description": "api\u540d\u79f0"
                         }
                     }
-                },
-                "bk_supplier_account": {
-                    "default": "0",
-                    "type": "string",
-                    "description": "\u5f00\u53d1\u5546\u8d26\u53f7"
                 }
             }
         },
