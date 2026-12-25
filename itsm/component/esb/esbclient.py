@@ -48,6 +48,7 @@ from blueapps.utils.request_provider import get_request
 
 from itsm.component.exceptions import ComponentCallError, IamPermissionDenied
 from itsm.component.constants import API_PERMISSION_ERROR_CODE
+from itsm.component.utils.cmdb import prepare_cmdb_request
 
 __all__ = [
     "client",
@@ -125,7 +126,7 @@ class SDKClient(object):
 
             if not isinstance(ret, Callable):
                 ret = self
-            return _wrap_data_handler(ret)
+            return _wrap_data_handler(ret, self.mod_name)
 
     def setup_modules(self):
         self.sdk_mod = getattr(self.sdk_client, self.mod_name, None)
@@ -294,13 +295,15 @@ def get_client_by_request(request=None):
     return client
 
 
-def _wrap_data_handler(sdk_method):
+def _wrap_data_handler(sdk_method, system_code=""):
     def _wrap(*args, **kwargs):
         __ignore_err, __raw = False, False
         if args:
+            args = (prepare_cmdb_request(args[0], system_code),) + args[1:]
             __ignore_err = args[0].pop("__ignore_err", __ignore_err)
             __raw = args[0].pop("__raw", __raw)
 
+        kwargs = prepare_cmdb_request(kwargs, system_code)
         response = sdk_method(*args, **kwargs)
         if __raw:
             return response

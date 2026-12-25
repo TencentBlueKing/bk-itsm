@@ -651,7 +651,7 @@ def build_field_kwargs():
         group_instance = RemoteApiInstance.objects.create(
             remote_api=search_inst_api,
             req_params={},
-            req_body={'bk_obj_id': BIZ_GROUP_CONF['biz_obj_id'], 'bk_supplier_account': '0'},
+            req_body={'bk_obj_id': BIZ_GROUP_CONF['biz_obj_id']},
             rsp_data='data.info',
         )
         biz_instance = RemoteApiInstance.create_default_api_instance(

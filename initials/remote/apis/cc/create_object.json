@@ -33,7 +33,6 @@
             "bk_obj_name", 
             "bk_ispaused", 
             "bk_obj_id", 
-            "bk_supplier_account", 
             "position", 
             "bk_obj_icon", 
             "modifier", 
@@ -150,8 +149,7 @@
       "required": [
         "bk_classification_id", 
         "bk_obj_name", 
-        "bk_obj_id", 
-        "bk_supplier_account"
+        "bk_obj_id"
       ], 
       "type": "object", 
       "description": "\u521d\u59cb\u5316\u6570\u636e", 
@@ -175,11 +173,6 @@
           "default": "", 
           "type": "string", 
           "description": "\u5bf9\u8c61\u6a21\u578b\u7684ID\uff0c\u53ea\u80fd\u7528\u82f1\u6587\u5b57\u6bcd\u5e8f\u5217\u547d\u540d"
-        }, 
-        "bk_supplier_account": {
-          "default": "0", 
-          "type": "string", 
-          "description": "\u5f00\u53d1\u5546\u8d26\u53f7"
         }, 
         "bk_obj_icon": {
           "default": "icon-cc-business", 

@@ -17,7 +17,6 @@ API文档示例
     "bk_app_code": "esb_test",
     "bk_app_secret": "xxx",
     "bk_token": "xxx",
-    "bk_supplier_account": "123456789",
     "data": {
         "bk_biz_name": "cc_app_test",
         "bk_biz_maintainer": "admin",
@@ -43,7 +42,6 @@ API文档示例
 添加了fields查询参数后报错
 {
     "bk_obj_id":"biz",
-    "bk_supplier_account":"0",
     "page":{
         "start":0,
         "limit":10,

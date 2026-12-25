@@ -25,7 +25,6 @@ query_params["data"].update({"bk_bs_topo": json_loads(query_params["data"]["bk_b
 ```python
 query_params = {
 "bk_biz_id": 2,
-"bk_supplier_account": 0,
 "data": '{"bs1": [1,2,3],"bs2": [11,21,31]}'
 }
 ```
@@ -34,7 +33,6 @@ query_params = {
 ```python
 query_params = {
 "bk_biz_id": 2,
-"bk_supplier_account": 0,
 "data": {"bs1": [1,2,3],"bs2": [11,21,31]}
 }
 ```

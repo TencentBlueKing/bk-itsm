@@ -33,7 +33,6 @@
               "bk_next_obj", 
               "bk_next_name", 
               "bk_obj_id", 
-              "bk_supplier_account", 
               "bk_pre_obj_id"
             ], 
             "type": "object", 
@@ -93,15 +92,7 @@
     }, 
     "path": "/api/c/compapi/v2/cc/get_mainline_object_topo/", 
     "is_builtin": false,
-    "req_params": [
-      {
-        "is_necessary": 1, 
-        "sample": "0", 
-        "name": "bk_supplier_account", 
-        "value": "", 
-        "desc": "\u5f00\u53d1\u5546ID"
-      }
-    ], 
+    "req_params": [],
     "desc": "\u67e5\u8be2\u4e3b\u7ebf\u6a21\u578b\u7684\u4e1a\u52a1\u62d3\u6251",
       "read_only": true, 
     "is_deleted": false, 
