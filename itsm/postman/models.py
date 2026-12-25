@@ -57,6 +57,7 @@ from itsm.component.utils.conversion import (
     params_type_conversion,
 )
 from itsm.component.utils.misc import find_json_file
+from itsm.component.utils.cmdb import prepare_cmdb_request, prepare_cmdb_schema
 from itsm.component.utils.bk_bunch import (  # noqa
     Bunch,
     bunchify,  # noqa
@@ -263,6 +264,10 @@ class RemoteApi(ObjectManagerMixin, Model):
             raise DeleteError(_("内置系统不可删除"))
         super(RemoteApi, self).delete(*args, **kwargs)
 
+    def get_request_schema(self):
+        schema = self.req_params if self.method == "GET" else self.req_body
+        return prepare_cmdb_schema(schema, self.remote_system.code, self.path)
+
     def get_api_config(self, query_params=None, rsp_data=""):
         return {
             "system_code": self.remote_system.code,
@@ -468,8 +473,14 @@ class RemoteApiInstance(Model):
         # 只对post方法进行参数转换和校验
         if remote_api.method == "POST":
             try:
+                schema = remote_api.get_request_schema()
                 params_type_conversion(query_params, remote_api.req_body)
-                jsonschema.validate(query_params, remote_api.req_body)
+                # Validate the outgoing shape, but keep legacy inputs available to
+                # before_req. The final HTTP boundary removes them after preprocessing.
+                validation_params = prepare_cmdb_request(
+                    query_params, remote_api.remote_system.code, remote_api.path
+                )
+                jsonschema.validate(validation_params, schema)
             except Exception as e:
                 logger.error(
                     "get_api_choice query_params {}, remote_api.req_body {}".format(

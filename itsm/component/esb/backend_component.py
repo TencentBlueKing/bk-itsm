@@ -41,6 +41,7 @@ from blueapps.utils import get_request
 from common.log import logger
 from itsm.component.constants import ResponseCodeStatus
 from itsm.component.utils.auth import get_tapd_oauth_url
+from itsm.component.utils.cmdb import prepare_cmdb_path, prepare_cmdb_request
 from itsm.component.utils.sandbox import map_data
 from itsm.component.utils.bk_bunch import Bunch, bunchify, unbunchify  # noqa
 
@@ -242,6 +243,11 @@ class BkComponent(object):
                 }
 
         try:
+            # Covers old API instances and parameters added by preprocessing.
+            path = prepare_cmdb_path(path, config.get("system_code", ""))
+            query_params = prepare_cmdb_request(
+                query_params, config.get("system_code", ""), path
+            )
             response = self.client.request(
                 method, path, query_params, system_domain, **kwargs
             )

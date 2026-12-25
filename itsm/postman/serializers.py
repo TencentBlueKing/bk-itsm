@@ -45,6 +45,7 @@ from itsm.component.drf.serializers import (
 )
 from itsm.component.exceptions import ParamError
 from itsm.component.utils.basic import normal_name, dotted_name
+from itsm.component.utils.cmdb import prepare_cmdb_response_schema, prepare_cmdb_schema
 from itsm.meta.services.domain_validate_service import DomainValidateService
 from itsm.postman.models import RemoteApi, RemoteApiInstance, RemoteSystem
 from itsm.workflow.models import Field, State
@@ -219,6 +220,13 @@ class RemoteApiSerializer(DynamicFieldsModelSerializer):
 
     def to_representation(self, instance):
         data = super(RemoteApiSerializer, self).to_representation(instance)
+        for key in ("req_params", "req_body"):
+            if key in data:
+                data[key] = prepare_cmdb_schema(data[key], instance.remote_system.code, instance.path)
+        if "rsp_data" in data:
+            data["rsp_data"] = prepare_cmdb_response_schema(
+                data["rsp_data"], instance.remote_system.code, instance.path
+            )
         api_instance_ids = instance.api_instances.values_list("id", flat=True)
         field_count = Field.objects.filter(api_instance_id__in=api_instance_ids).count()
         state_count = State.objects.filter(
@@ -293,9 +301,24 @@ class ApiInstanceSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super(ApiInstanceSerializer, self).to_representation(instance)
+        # Normalize a copy of the saved definition; retain legacy input for before_req.
+        data["remote_api_info"] = data["remote_api_info"].copy()
         data["remote_api_info"].update(
             system_info=instance.remote_api.remote_system.data_to_dict()
         )
+        for key in ("req_params", "req_body"):
+            if key in data["remote_api_info"]:
+                data["remote_api_info"][key] = prepare_cmdb_schema(
+                    data["remote_api_info"][key],
+                    instance.remote_api.remote_system.code,
+                    data["remote_api_info"].get("path", instance.remote_api.path),
+                )
+        if "rsp_data" in data["remote_api_info"]:
+            data["remote_api_info"]["rsp_data"] = prepare_cmdb_response_schema(
+                data["remote_api_info"]["rsp_data"],
+                instance.remote_api.remote_system.code,
+                data["remote_api_info"].get("path", instance.remote_api.path),
+            )
         return data
 
     def validate_map_code(self, value):

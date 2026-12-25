@@ -72,13 +72,6 @@
     "req_params": [
       {
         "is_necessary": 1, 
-        "sample": "0", 
-        "name": "bk_supplier_account", 
-        "value": "0", 
-        "desc": "\u5f00\u53d1\u5546ID"
-      }, 
-      {
-        "is_necessary": 1, 
         "sample": "", 
         "name": "bk_biz_id", 
         "value": "2", 

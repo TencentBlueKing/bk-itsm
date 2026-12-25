@@ -8,13 +8,6 @@
                 "name": "bk_host_id",
                 "value": "",
                 "desc": "\u4e3b\u673aID"
-            },
-            {
-                "is_necessary": 0,
-                "sample": "0",
-                "name": "bk_supplier_account",
-                "value": "",
-                "desc": "\u5f00\u53d1\u5546\u8d26\u53f7"
             }
         ],
         "is_deleted": false,

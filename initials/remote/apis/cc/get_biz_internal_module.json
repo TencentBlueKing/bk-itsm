@@ -91,13 +91,6 @@
         "name": "bk_biz_id", 
         "value": "", 
         "desc": "\u4e1a\u52a1ID"
-      }, 
-      {
-        "is_necessary": 1, 
-        "sample": "", 
-        "name": "bk_supplier_account", 
-        "value": "", 
-        "desc": "\u5f00\u53d1\u5546\u8d26\u53f7"
       }
     ], 
     "desc": "\u67e5\u8be2\u4e1a\u52a1\u7684\u7a7a\u95f2\u673a\u548c\u6545\u969c\u673a\u6a21\u5757",

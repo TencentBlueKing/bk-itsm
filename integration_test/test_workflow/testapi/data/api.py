@@ -487,7 +487,6 @@ API_DATA = {
                                                     "default",
                                                     "create_time",
                                                     "bk_biz_productor",
-                                                    "bk_supplier_account",
                                                     "bk_biz_name",
                                                     "bk_supplier_id",
                                                 ],
