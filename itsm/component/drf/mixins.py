@@ -81,8 +81,8 @@ class ApiGenericMixin(object):
         ):
             response.status_code = status.HTTP_200_OK
 
-        # trace_id
-        if hasattr(request, "otel_trace_id") and isinstance(request.data, dict):
+        # 响应阶段不再解析请求体，避免超限等解析异常被再次触发。
+        if hasattr(request, "otel_trace_id") and isinstance(response.data, dict):
             response.data["trace_id"] = request.otel_trace_id
 
         return super(ApiGenericMixin, self).finalize_response(
