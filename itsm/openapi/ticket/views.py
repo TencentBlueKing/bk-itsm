@@ -191,6 +191,12 @@ class TicketViewSet(ApiGatewayMixin, component_viewsets.ModelViewSet):
 
         return Response(self.serializer_class(tickets, many=True).data)
 
+    @action(detail=False, methods=["post"], serializer_class=TicketResultSerializer)
+    @custom_apigw_required
+    def system_ticket_approval_result(self, request):
+        """应用态审批结果查询入口，复用现有处理逻辑。"""
+        return self.ticket_approval_result(request)
+
     @action(detail=False, methods=["post"], serializer_class=TicketListSerializer)
     @custom_apigw_required
     def get_tickets(self, request):

@@ -11,6 +11,8 @@
 
 - [审批结果查询](zh_hans/approval_result.md)
 [(English Documents Available)](en/approval_result.md)
+- [应用态审批结果查询](zh_hans/system_ticket_approval_result.md)
+[(English Documents Available)](en/system_ticket_approval_result.md)
 - [回调失败的单据](zh_hans/callback_failed_ticket.md)
 [(English Documents Available)](en/callback_failed_ticket.md)
 - [创建单据](zh_hans/create_ticket.md)
