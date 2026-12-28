@@ -727,6 +727,32 @@ paths:
         disabledStages: []
         isPublic: true
         matchSubpath: false
+  /system/v2/itsm/system_ticket_approval_result/:
+    post:
+      description: 应用态审批结果查询
+      operationId: system_ticket_approval_result
+      responses:
+        default:
+          description: ''
+      tags: []
+      x-bk-apigateway-resource:
+        allowApplyPermission: false
+        authConfig:
+          appVerifiedRequired: true
+          resourcePermissionRequired: true
+          userVerifiedRequired: false
+        backend:
+          matchSubpath: false
+          method: post
+          path: /{env.api_sub_path}/openapi/ticket/system_ticket_approval_result/
+          timeout: 0
+          transformHeaders: {}
+          type: HTTP
+          upstreams: {}
+        descriptionEn: null
+        disabledStages: []
+        isPublic: false
+        matchSubpath: false
   /v2/itsm/token/verify/:
     post:
       description: "token\u6821\u9A8C"
