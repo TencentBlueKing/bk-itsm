@@ -23,12 +23,23 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+from blueapps.account.decorators import login_exempt
 from django.conf import settings
-from django.urls import include, re_path
-
-# Uncomment the next two lines to enable the admin:
 from django.contrib import admin
+from django.urls import URLPattern, include, re_path
 from django.views import static
+
+from itsm.api import open_v1, open_v2
+
+
+def openapi_patterns(patterns):
+    wrapped = []
+    for pattern in patterns:
+        callback = login_exempt(pattern.callback)
+        callback._itsm_openapi = True
+        wrapped.append(URLPattern(pattern.pattern, callback, pattern.default_args, pattern.name))
+    return wrapped
+
 
 # 公共URL配置
 urlpatterns = [
@@ -41,8 +52,8 @@ urlpatterns = [
     # 接口版本管理
     re_path(r"^api/", include("itsm.api.v1")),
     # 对外开放的接口
-    re_path(r"^openapi/", include("itsm.api.open_v1")),
-    re_path(r"^openapi/v2/", include("itsm.api.open_v2")),
+    re_path(r"^openapi/", include(openapi_patterns(open_v1.urlpatterns))),
+    re_path(r"^openapi/v2/", include(openapi_patterns(open_v2.urlpatterns))),
     # 监控，普罗米修斯相关的接口
     re_path(r"^monitor/", include("itsm.monitor.urls")),
     # 各种入口：微信/wiki/首页等

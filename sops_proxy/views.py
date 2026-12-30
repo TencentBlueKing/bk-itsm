@@ -24,13 +24,23 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
 import json
+import re
+
 import requests
 from django.conf import settings
-
-from django.http import HttpResponse, JsonResponse
+from django.http import (
+    HttpResponse,
+    HttpResponseBadRequest,
+    HttpResponseNotAllowed,
+    HttpResponseNotFound,
+    JsonResponse,
+)
 from django.shortcuts import redirect
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect
 from revproxy.views import ProxyView
 
+from itsm.component.utils.basic import is_canonical_path
 from sops_proxy.settings import (
     PREFIX_SOPS,
     BEFORE_PROXY_FUNC,
@@ -137,6 +147,27 @@ class SopsProxy(ProxyView):
             return response
 
     def dispatch(self, request, path):
+        if not getattr(getattr(request, "user", None), "is_authenticated", False):
+            return JsonResponse({"result": False, "message": "Login required"}, status=401)
+
+        upstream_path = "/" + path
+        if not is_canonical_path(request.path_info) or not is_canonical_path(upstream_path):
+            return HttpResponseBadRequest("Invalid request path")
+
+        allowed_methods = {
+            method
+            for pattern, methods in settings.SOPS_PROXY_ALLOWED_METHODS
+            if re.fullmatch(pattern, upstream_path)
+            for method in methods
+        }
+        if not allowed_methods:
+            return HttpResponseNotFound()
+        if request.method not in allowed_methods:
+            return HttpResponseNotAllowed(sorted(allowed_methods))
+        return self.proxy_request(request, path)
+
+    @method_decorator(csrf_protect)
+    def proxy_request(self, request, path):
         self.request_headers = self.get_request_headers()
 
         redirect_to = self._format_path_to_redirect(request)

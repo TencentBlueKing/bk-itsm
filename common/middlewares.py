@@ -32,5 +32,6 @@ class DisableCSRFCheck(MiddlewareMixin):
     """
 
     def process_request(self, request):
-        setattr(request, '_dont_enforce_csrf_checks', True)
+        if not request.path_info.startswith("/o/bk_sops/"):
+            request._dont_enforce_csrf_checks = True
         return None

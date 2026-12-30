@@ -29,7 +29,8 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 
 from itsm.component.constants import ResponseCodeStatus
-from itsm.component.utils.basic import dotted_name
+from itsm.component.decorators import has_verified_gateway_app, is_local_apigw_exempt
+from itsm.component.utils.basic import dotted_name, is_openapi_path
 
 
 class ApiGenericMixin(object):
@@ -40,10 +41,13 @@ class ApiGenericMixin(object):
     permission_classes = (IsAuthenticated,)
 
     def get_permissions(self):
-        # /openapi/ 路径走网关 JWT + app_code 鉴权，
-        # 这里豁免 DRF 的 IsAuthenticated，避免 AnonymousUser 被拒。
         request = self.request
-        if request and "/openapi/" in request.path:
+        if (
+            request is not None
+            and self.permission_classes is ApiGenericMixin.permission_classes
+            and is_openapi_path(request.path_info)
+            and (has_verified_gateway_app(request) or is_local_apigw_exempt(request))
+        ):
             return [AllowAny()]
         return super().get_permissions()
 

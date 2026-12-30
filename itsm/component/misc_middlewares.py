@@ -29,18 +29,22 @@ import pstats
 import time
 from io import StringIO
 
+from apigw_manager.apigw.providers import CachePublicKeyProvider, DefaultJWTProvider, JWTTokenInvalid
+from apigw_manager.apigw.utils import get_configuration
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
 from django.utils.deprecation import MiddlewareMixin
 from pyinstrument import Profiler
 
 from common.log import logger
 from common.mymako import render_mako_context
+from itsm.auth_iam.utils import IamRequest
 from itsm.component.constants import EXEMPT_HTTPS_REDIRECT
+from itsm.component.decorators import apigw_forbidden, has_verified_gateway_app, is_local_apigw_exempt
+from itsm.component.utils.basic import is_canonical_path, is_openapi_path
 from itsm.iadmin.contants import SERVICE_SWITCH
 from itsm.iadmin.models import SystemSettings
-from itsm.auth_iam.utils import IamRequest
 
 try:
     import cProfile
@@ -173,18 +177,51 @@ class InstrumentProfilerMiddleware(ProfilerMiddleware):
         return response
 
 
-class ApiIgnoreCheck(MiddlewareMixin):
+class OpenApiAccessMiddleware(MiddlewareMixin):
     def process_request(self, request):
-        if request.path.find("/openapi/") >= 0:
-            setattr(request, "_dont_enforce_csrf_checks", True)
-            setattr(request, "_login_exempt", True)
-
-        return None
+        if is_openapi_path(request.path_info) and not is_canonical_path(request.path_info):
+            return HttpResponseBadRequest("Invalid request path")
 
     def process_view(self, request, view, args, kwargs):
-        """process_view."""
-        if getattr(request, "_login_exempt", False):
-            setattr(view, "login_exempt", True)
+        if not is_openapi_path(request.path_info) or not getattr(view, "_itsm_openapi", False):
+            return None
+        if not (has_verified_gateway_app(request) or is_local_apigw_exempt(request)):
+            return apigw_forbidden()
+        request._dont_enforce_csrf_checks = True
+        return None
+
+
+class OpenApiJWTProvider(DefaultJWTProvider):
+    def _decode_jwt_header(self, jwt_payload):
+        header = super()._decode_jwt_header(jwt_payload)
+        if header.get("alg") != self.algorithm:
+            raise JWTTokenInvalid
+        return header
+
+
+class OpenApiJWTMiddleware(MiddlewareMixin):
+    def __init__(self, get_response):
+        super().__init__(get_response)
+        gateway_name = get_configuration().gateway_name
+        self.provider = OpenApiJWTProvider(
+            jwt_key_name="HTTP_X_BKAPI_JWT",
+            default_gateway_name=gateway_name,
+            algorithm=getattr(settings, "APIGW_JWT_ALGORITHM", "RS512"),
+            allow_invalid_jwt_token=False,
+            public_key_provider=CachePublicKeyProvider(default_gateway_name=gateway_name),
+        )
+
+    def process_request(self, request):
+        if not is_openapi_path(request.path_info):
+            return None
+        try:
+            verified_jwt = self.provider.provide(request)
+        except JWTTokenInvalid:
+            return apigw_forbidden()
+        if verified_jwt is not None:
+            request.jwt = verified_jwt
+        elif not is_local_apigw_exempt(request):
+            return apigw_forbidden()
         return None
 
 
@@ -264,7 +301,7 @@ class HttpsMiddleware(MiddlewareMixin):
 
         if settings.RUN_VER == "ieod":
             # 对于openapi 跳转豁免
-            if request.path.startswith(EXEMPT_HTTPS_REDIRECT):
+            if request.path_info.startswith(EXEMPT_HTTPS_REDIRECT):
                 return None
 
             # 如果发现不是woa过来的域名

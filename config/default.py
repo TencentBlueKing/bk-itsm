@@ -25,6 +25,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 import base64
 import datetime
 import importlib
+import json
 import os
 from urllib.parse import urljoin, urlparse
 
@@ -151,12 +152,11 @@ IAM_SKIP_AUTH = False
 # 这里是默认的中间件，大部分情况下，不需要改动
 # 如果你已经了解每个默认 MIDDLEWARE 的作用，确实需要去掉某些 MIDDLEWARE，或者改动先后顺序，请去掉下面的注释，然后修改
 MIDDLEWARE = (
-    # 手动关闭服务中间件，需要到admin里设置key='SERVICE_SWITCH'这条数据的value
     "itsm.component.misc_middlewares.HttpsMiddleware",
     "itsm.component.misc_middlewares.UserLoginForbiddenMiddleware",
+    "itsm.component.misc_middlewares.OpenApiAccessMiddleware",
+    # 手动关闭服务中间件，需要到admin里设置key='SERVICE_SWITCH'这条数据的value
     "itsm.component.misc_middlewares.ServiceSwitchCheck",
-    # api网关接口豁免
-    "itsm.component.misc_middlewares.ApiIgnoreCheck",
     "itsm.component.misc_middlewares.WikiIamAuthMiddleware",
     # 微信登录patch中间件
     "weixin.core.middlewares.WeixinProxyPatchMiddleware",
@@ -187,7 +187,7 @@ MIDDLEWARE = (
     # enable nginx http-auth
     # 'itsm.component.misc_middlewares.NginxAuthProxy',
     "itsm.component.misc_middlewares.InstrumentProfilerMiddleware",
-    "apigw_manager.apigw.authentication.ApiGatewayJWTGenericMiddleware",  # JWT 认证
+    "itsm.component.misc_middlewares.OpenApiJWTMiddleware",  # OpenAPI JWT 认证
     "apigw_manager.apigw.authentication.ApiGatewayJWTAppMiddleware",  # JWT 透传的应用信息
     "apigw_manager.apigw.authentication.ApiGatewayJWTUserMiddleware",  # JWT 透传的用户信息
 )
@@ -791,7 +791,13 @@ SOPS_SITE_URL = os.environ.get(
     "BKAPP_SOPS_SITE_URL", "{}{}".format(BK_PAAS_HOST, SITE_URL_SOPS)
 )
 
-# 允许转发的非静态内容路径
+# 路径使用完整匹配；新增代理端点时须明确列出允许的方法。
+SOPS_PROXY_ALLOWED_METHODS = (
+    (r"/static/[\w./@+-]+", ("GET", "HEAD")),
+    (r"/api/v3/(?:component|variable)/[\w.-]+/", ("GET", "HEAD")),
+    (r"/api/v3/resource_config/", ("GET", "HEAD", "POST")),
+    (r"/api/v3/resource_config/[0-9]+/", ("PATCH",)),
+)
 SOPS_ALLOW_ACCESS = ["/api/v3/component/", "/api/v3/variable/"]
 
 APIGW_APP_CODE = os.environ.get("BKAPP_APIGW_APP_CODE", "")
@@ -835,6 +841,15 @@ BK_IAM_SAAS_HOST = os.environ.get(
 )
 
 SYSTEM_CALL_USER = "admin"
+
+# None preserves the deployment's effective BK_COMPONENT_API_URL / PaaS gateway.
+# An explicit list replaces that default; [] disables automatic platform auth.
+# Entries may include a path prefix when a gateway shares its origin with apps.
+ITSM_HTTP_TRUSTED_GATEWAYS = json.loads(os.environ.get("BKAPP_HTTP_TRUSTED_GATEWAYS", "null"))
+ITSM_HTTP_CA_BUNDLE = os.environ.get("BKAPP_HTTP_CA_BUNDLE", "")
+# None retains legacy TLS behavior for ordinary private-network targets only.
+# Supply exact origins to narrow the exception, or [] to verify every target.
+ITSM_HTTP_LEGACY_TLS_ORIGINS = json.loads(os.environ.get("BKAPP_HTTP_LEGACY_TLS_ORIGINS", "null"))
 
 BK_DESKTOP_URL = os.environ.get("BK_DESKTOP_URL") or BK_PAAS_HOST
 
@@ -963,6 +978,8 @@ OPEN_VOICE_NOTICE = (
 BK_APIGW_NAME = os.getenv("BK_APIGW_NAME", "bk-itsm")
 # APIGW 访问地址
 BK_API_URL_TMPL = os.getenv("BK_API_URL_TMPL")
+# 授权接口默认关闭；规则格式：{调用应用: {目标应用: [允许授权的资源名称]}}。
+BK_APIGW_GRANT_RULES = json.loads(os.getenv("BKAPP_APIGW_GRANT_RULES", "{}"))
 BK_NOTICE = {"BK_API_URL_TMPL": BK_API_URL_TMPL or ""}
 
 # 蓝鲸插件授权过滤 APP

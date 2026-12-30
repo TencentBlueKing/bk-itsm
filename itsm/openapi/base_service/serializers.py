@@ -191,7 +191,22 @@ class BatchSaveFieldSerializer(FieldSerializer):
 
 
 class ApiGwSerializer(serializers.Serializer):
-    pass
+    app_code = serializers.CharField(allow_blank=False, trim_whitespace=False)
+    resource_names = serializers.ListField(
+        child=serializers.CharField(allow_blank=False, trim_whitespace=False),
+        allow_empty=False,
+    )
+    stage = serializers.CharField(required=False, allow_blank=False)
+
+    def validate_stage(self, value):
+        if value != settings.BK_APIGW_STAGE_NAME:
+            raise serializers.ValidationError(_("不允许指定其他网关环境"))
+        return value
+
+    def validate_resource_names(self, value):
+        if any(not name.strip() or "*" in name for name in value):
+            raise serializers.ValidationError(_("资源名称不能为空或包含通配符"))
+        return value
 
 
 class TicketCreateSerializer(TicketSerializer):
