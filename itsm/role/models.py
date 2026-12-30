@@ -238,10 +238,9 @@ class UserRole(ObjectManagerMixin, Model):
     @classmethod
     def is_itsm_superuser(cls, username):
         """判断是否itsm超级管理员"""
-        return (
-            dotted_name(username)
-            in cls.objects.get(role_key=ADMIN_SUPERUSER_KEY).members
-        )
+        return cls.objects.filter(
+            role_key=ADMIN_SUPERUSER_KEY, members__contains=dotted_name(username)
+        ).exists()
 
     @classmethod
     def get_general_role_by_user(cls, username):

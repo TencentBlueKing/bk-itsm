@@ -124,8 +124,10 @@ class UserRoleSerializer(DynamicFieldsModelSerializer):
     def to_internal_value(self, data):
         data = super(UserRoleSerializer, self).to_internal_value(data)
 
-        data["role_type"] = data.get("role_type", "").upper()
-        data["members"] = dotted_name(data["members"])
+        if "role_type" in data:
+            data["role_type"] = data["role_type"].upper()
+        if "members" in data:
+            data["members"] = dotted_name(data["members"])
 
         if "owners" in data:
             data["owners"] = dotted_name(data["owners"])

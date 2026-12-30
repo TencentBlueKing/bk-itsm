@@ -25,10 +25,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 import json
 
 import mock
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.urls import resolve
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from blueapps.core.celery.celery import app
+from itsm.component.constants import PUBLIC_PROJECT_PROJECT_KEY, ResponseCodeStatus
+from itsm.postman.models import RemoteApi, RemoteApiInstance, RemoteSystem
+from itsm.project.models import Project
 from itsm.service.models import CatalogService
 from itsm.ticket.managers import IAM_AUTH_CACHE_TTL_ON_EMPTY
 from itsm.ticket.models import Ticket, AttentionUsers
@@ -516,6 +522,132 @@ class TicketViewTest(TestCase):
         self.assertEqual(rsp.status_code, 200)
         self.assertEqual(rsp.data["message"], "success")
         self.assertIsInstance(rsp.data["data"], dict)
+
+
+@override_settings(IAM_SKIP_AUTH=False)
+class TicketApiFieldChoicesPermissionTest(TestCase):
+    url = "/api/ticket/receipts/api_field_choices/"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.project = Project.objects.create(
+            key="field-choices-private", name="Private project", creator="owner"
+        )
+        cls.private_instance = cls.create_instance(cls.project.pk)
+        cls.public_instance = cls.create_instance(PUBLIC_PROJECT_PROJECT_KEY)
+
+    @staticmethod
+    def create_instance(project_key):
+        system = RemoteSystem.objects.create(
+            name=project_key, code=project_key, project_key=project_key
+        )
+        api = RemoteApi.objects.create(
+            remote_system=system, name="Choices", path="/choices/", func_name="choices"
+        )
+        return RemoteApiInstance.objects.create(remote_api=api)
+
+    def setUp(self):
+        self.user = get_user_model()(username="ticket-applicant")
+        iam_patch = mock.patch(
+            "itsm.auth_iam.utils.IamRequest.batch_resource_multi_actions_allowed",
+            return_value={},
+        )
+        choice_patch = mock.patch.object(
+            RemoteApiInstance,
+            "get_api_choice",
+            autospec=True,
+            return_value=[{"key": "1", "name": "Option 1"}],
+        )
+        self.iam_allowed = iam_patch.start()
+        self.get_api_choice = choice_patch.start()
+        self.addCleanup(iam_patch.stop)
+        self.addCleanup(choice_patch.stop)
+
+    def post_choices(self, instance, authenticated=True):
+        request = APIRequestFactory().post(
+            self.url,
+            {
+                "api_instance_id": instance.pk,
+                "kv_relation": {"key": "id", "name": "label"},
+                "fields": {"parent": "1"},
+            },
+            format="json",
+        )
+        if authenticated:
+            force_authenticate(request, user=self.user)
+        return resolve(self.url).func(request)
+
+    def test_private_instance_requires_its_own_project_permission(self):
+        self.iam_allowed.return_value = {"other-project": {"project_view": True}}
+
+        response = self.post_choices(self.private_instance)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["code"], ResponseCodeStatus.PERMISSION_DENIED)
+        self.iam_allowed.assert_called_once_with(
+            {"project_view"},
+            [
+                {
+                    "resource_type": "project",
+                    "resource_id": self.project.pk,
+                    "resource_name": self.project.name,
+                    "creator": self.project.creator,
+                }
+            ],
+            project_key=self.project.pk,
+        )
+        self.get_api_choice.assert_not_called()
+
+    def test_private_instance_with_project_permission_keeps_existing_response(self):
+        self.iam_allowed.return_value = {self.project.pk: {"project_view": True}}
+
+        response = self.post_choices(self.private_instance)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["code"], ResponseCodeStatus.OK)
+        self.assertEqual(response.data["data"], [{"key": "1", "name": "Option 1"}])
+        self.get_api_choice.assert_called_once_with(
+            self.private_instance, {"key": "id", "name": "label"}, {"params_parent": "1"}
+        )
+
+    def test_public_instance_does_not_require_project_permission(self):
+        response = self.post_choices(self.public_instance)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["result"])
+        self.get_api_choice.assert_called_once()
+        self.iam_allowed.assert_not_called()
+
+    def test_public_instance_requires_login(self):
+        response = self.post_choices(self.public_instance, authenticated=False)
+
+        self.assertEqual(response.status_code, 403)
+        self.iam_allowed.assert_not_called()
+        self.get_api_choice.assert_not_called()
+
+    def test_soft_deleted_config_is_not_callable(self):
+        api = self.private_instance.remote_api
+        for obj in (self.private_instance, api, api.remote_system):
+            with self.subTest(model=type(obj).__name__):
+                queryset = type(obj)._objects.filter(pk=obj.pk)
+                queryset.update(is_deleted=True)
+                response = self.post_choices(self.private_instance)
+                queryset.update(is_deleted=False)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.data["result"])
+                self.assertEqual(response.data["data"], [])
+                self.iam_allowed.assert_not_called()
+                self.get_api_choice.assert_not_called()
+
+    def test_soft_deleted_project_is_not_callable(self):
+        Project.objects.filter(pk=self.project.pk).update(is_deleted=True)
+
+        response = self.post_choices(self.private_instance)
+
+        self.assertEqual(response.status_code, 403)
+        self.iam_allowed.assert_not_called()
+        self.get_api_choice.assert_not_called()
 
 
 class TicketPrintAndProcessorsTest(TestCase):

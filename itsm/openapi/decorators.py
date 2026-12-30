@@ -28,8 +28,7 @@ from itsm.ticket.models import Ticket
 #     operator = request.data.get("username") or request.data.get("operator")
 # 直接信任请求体里的"操作人"字段，并把它当作真实身份去做 approve / operate_node /
 # operate_ticket / proceed_approval / withdraw / suspend / unsuspend 等关键动作。
-# 一旦上层 JWT 校验被绕过（例如 BK_APIGW_REQUIRE_EXEMPT=1、RUN_VER==ieod 短路），
-# 任何调用方都可冒充任意人完成审批/终止/挂起。
+# 网关应用鉴权在 OpenAPI 入口完成；业务侧仍需要校验操作者权限。
 #
 # 本辅助函数提供"可信 operator"的统一解析策略：
 #   1) 如果 request.jwt 合法且 jwt.user.username 存在 ——

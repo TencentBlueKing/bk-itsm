@@ -1,125 +1,156 @@
 # -*- coding: utf-8 -*-
-"""openapi 鉴权覆盖测试。
+"""OpenAPI 与 SOPS 请求入口的安全回归。"""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
 
-背景：/openapi/** 被 ApiIgnoreCheck 豁免登录、被 ApiGenericMixin 放行 DRF 权限，
-唯一防线是方法级的 @custom_apigw_required。历史上存在"漏覆写即匿名可达"的问题，
-这里用两层回归把它钉住：
+import jwt
+from apigw_manager.apigw.authentication import ApiGatewayJWTAppMiddleware
+from apigw_manager.apigw.providers import CachePublicKeyProvider, DecodedJWT, JWTTokenInvalid
+from cryptography.hazmat.primitives.asymmetric import rsa
+from django.contrib.auth.models import AnonymousUser
+from django.http import HttpResponse
+from django.test import Client, RequestFactory, SimpleTestCase, override_settings
+from django.urls import resolve
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
 
-1. 覆盖率基线：/openapi/** 所有业务端点必须带网关鉴权装饰器；
-2. 装饰器行为：无 JWT 拦截 403；有 JWT 放行；ieod 内部信任环境与应急开关按设计豁免。
-"""
-import inspect
-
-import pytest
-from django.test import override_settings
-from django.urls import get_resolver
-from rest_framework.response import Response
-
+from common.middlewares import DisableCSRFCheck
 from itsm.component.decorators import custom_apigw_required
-
-# DefaultRouter 生成的 APIRootView 只列举路由名，不含业务数据，不做鉴权要求
-EXEMPT_VIEW_NAMES = {"APIRootView"}
-
-
-def iter_openapi_handlers():
-    """遍历 /openapi/** 路由，产出 (http方法, 路径, 视图名, handler)。"""
-    def walk(patterns, prefix=""):
-        for p in patterns:
-            if hasattr(p, "url_patterns"):
-                for item in walk(p.url_patterns, prefix + str(p.pattern)):
-                    yield item
-            else:
-                path = prefix + str(p.pattern)
-                if "/openapi/" not in "/" + path.lstrip("^"):
-                    continue
-                if "(?P<format>" in path:
-                    # 格式后缀是同一 handler 的重复路由，跳过
-                    continue
-                callback = p.callback
-                cls = getattr(callback, "cls", None)
-                actions = getattr(callback, "actions", {})
-                if cls is not None and actions:
-                    for method, action in actions.items():
-                        yield (
-                            method.upper(),
-                            "/" + path.lstrip("^"),
-                            "{}.{}".format(cls.__name__, action),
-                            getattr(cls, action, None),
-                        )
-                else:
-                    yield (
-                        "-",
-                        "/" + path.lstrip("^"),
-                        getattr(getattr(callback, "cls", callback), "__name__", str(callback)),
-                        callback,
-                    )
-
-    for item in walk(get_resolver().url_patterns):
-        yield item
+from itsm.component.drf.mixins import ApiGenericMixin
+from itsm.component.misc_middlewares import OpenApiJWTProvider
+from sops_proxy.views import SopsProxy
 
 
-def is_protected(handler):
-    """handler 是否带网关鉴权装饰器。"""
-    if handler is None:
-        return False
-    source = getattr(handler, "__wrapped__", handler)
-    try:
-        code = inspect.getsource(source)
-    except (TypeError, OSError):
-        return False
-    return "apigw_required" in code
+@override_settings(
+    ENVIRONMENT="prod",
+    RUN_VER="ieod",
+    BK_APIGW_REQUIRE_EXEMPT=True,
+    MIDDLEWARE=(
+        "itsm.component.misc_middlewares.OpenApiAccessMiddleware",
+        "django.middleware.csrf.CsrfViewMiddleware",
+        "itsm.component.misc_middlewares.OpenApiJWTMiddleware",
+        "apigw_manager.apigw.authentication.ApiGatewayJWTAppMiddleware",
+    ),
+)
+class TestOpenApiEntry(SimpleTestCase):
+    paths = (
+        "/openapi/ticket/proceed_approval/",
+        "/openapi/devops_plugin/services/",
+        "/openapi/v2/service/",
+        "/openapi/v2/",
+    )
+
+    def test_ieod_missing_jwt_is_forbidden(self):
+        for path in self.paths:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 403)
+
+    def test_invalid_jwt_is_forbidden(self):
+        with patch.object(OpenApiJWTProvider, "provide", side_effect=JWTTokenInvalid):
+            self.assertEqual(self.client.get(self.paths[2]).status_code, 403)
+
+    def test_unverified_app_is_forbidden(self):
+        jwt = DecodedJWT("test", {"app": {"bk_app_code": "test-app", "verified": False}})
+        with patch.object(OpenApiJWTProvider, "provide", return_value=jwt):
+            self.assertEqual(self.client.get(self.paths[2]).status_code, 403)
+
+    @override_settings(APIGW_JWT_ALGORITHM="RS512")
+    def test_verified_app_reaches_router_without_browser_login(self):
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        token = jwt.encode(
+            {
+                "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+                "app": {"bk_app_code": "test-app", "verified": True},
+            },
+            private_key,
+            algorithm="RS512",
+        )
+        client = Client(enforce_csrf_checks=True)
+        view = resolve(self.paths[2]).func.cls
+        with patch.object(CachePublicKeyProvider, "provide", return_value=private_key.public_key()), patch.object(
+            view, "create", autospec=True, return_value=HttpResponse(status=204)
+        ) as create:
+            response = client.post(self.paths[2], SCRIPT_NAME="/itsm", HTTP_X_BKAPI_JWT=token)
+        self.assertEqual(response.status_code, 204)
+        create.assert_called_once()
+
+    def test_only_openapi_routes_have_login_exemption(self):
+        for path in self.paths:
+            self.assertTrue(resolve(path).func.login_exempt)
+        self.assertFalse(getattr(resolve("/o/bk_sops/static/plugin.js").func, "login_exempt", False))
+
+    def test_gateway_provider_not_called_for_proxy(self):
+        with patch.object(OpenApiJWTProvider, "provide") as verify:
+            response = self.client.get("/o/bk_sops/static/plugin.js")
+        self.assertEqual(response.status_code, 401)
+        verify.assert_not_called()
 
 
-class FakeRequest(object):
-    """最小请求替身：只提供 jwt 属性的有无。"""
-
-    def __init__(self, has_jwt=False):
-        if has_jwt:
-            self.jwt = object()
-
-
-class TestOpenApiAuthCoverage:
-    def test_all_business_endpoints_protected(self):
-        """/openapi/** 业务端点必须全部带网关鉴权装饰器。"""
-        missing = []
-        for method, path, name, handler in iter_openapi_handlers():
-            if handler is None or name in EXEMPT_VIEW_NAMES:
-                continue
-            if not is_protected(handler):
-                missing.append("{} {} -> {}".format(method, path, name))
-
-        assert not missing, "以下端点缺少网关鉴权装饰器:\n" + "\n".join(missing)
-
-    def test_openapi_endpoints_exists(self):
-        """守卫：确保路由枚举真的扫到了端点，避免断言空跑通过。"""
-        assert len(list(iter_openapi_handlers())) > 20
-
-
-class TestCustomApigwRequired:
+@override_settings(ENVIRONMENT="prod", RUN_VER="ieod", BK_APIGW_REQUIRE_EXEMPT=True)
+class TestCustomApigwRequired(SimpleTestCase):
     @staticmethod
-    def call_decorated(request):
-        @custom_apigw_required
-        def _view(self, request, *args, **kwargs):
-            return Response("ok")
+    @custom_apigw_required
+    def handler(view, request):
+        return HttpResponse("ok")
 
-        return _view(None, request)
+    def test_placeholder_jwt_is_forbidden(self):
+        request = RequestFactory().get("/openapi/v2/")
+        request.jwt = object()
+        request.app = ApiGatewayJWTAppMiddleware.App("test-app", True)
+        self.assertEqual(self.handler(None, request).status_code, 403)
 
-    @override_settings(RUN_VER="open", BK_APIGW_REQUIRE_EXEMPT=False)
-    def test_without_jwt_rejected(self):
-        """无 JWT：拦截，403。"""
-        assert self.call_decorated(FakeRequest(has_jwt=False)).status_code == 403
+    def test_verified_app_is_allowed(self):
+        request = RequestFactory().get("/openapi/v2/")
+        request.jwt = DecodedJWT("test", {})
+        request.app = ApiGatewayJWTAppMiddleware.App("test-app", True)
+        self.assertEqual(self.handler(None, request).status_code, 200)
 
-    @override_settings(RUN_VER="open", BK_APIGW_REQUIRE_EXEMPT=False)
-    def test_with_jwt_allowed(self):
-        """有 JWT：放行。"""
-        assert self.call_decorated(FakeRequest(has_jwt=True)).status_code == 200
+    def test_regular_drf_permissions_are_unchanged(self):
+        class View(ApiGenericMixin, APIView):
+            pass
 
-    @override_settings(RUN_VER="ieod", BK_APIGW_REQUIRE_EXEMPT=False)
-    def test_ieod_bypass_as_designed(self):
-        """ieod 内部信任环境：按设计豁免（接入层收敛），不得误改成拦截。"""
-        assert self.call_decorated(FakeRequest(has_jwt=False)).status_code == 200
+        request = RequestFactory().get("/api/service/")
+        view = View()
+        view.request = request
+        self.assertIsInstance(view.get_permissions()[0], IsAuthenticated)
 
-    @override_settings(RUN_VER="open", BK_APIGW_REQUIRE_EXEMPT=True)
-    def test_emergency_exempt_switch(self):
-        """应急开关打开时放行。"""
-        assert self.call_decorated(FakeRequest(has_jwt=False)).status_code == 200
+
+class TestSopsProxyAccess(SimpleTestCase):
+    def request(self, path, method="get", login=False, csrf=False):
+        secret = "a" * 32
+        factory = RequestFactory()
+        factory.cookies["bkitsm_csrftoken"] = secret
+        headers = {"HTTP_X_CSRFTOKEN": secret} if csrf else {}
+        request = getattr(factory, method)("/o/bk_sops/" + path, **headers)
+        request.user = SimpleNamespace(is_authenticated=True) if login else AnonymousUser()
+        return request
+
+    @override_settings(CSRF_COOKIE_NAME="bkitsm_csrftoken")
+    def test_proxy_rejects_before_forwarding(self):
+        with patch.object(SopsProxy, "_created_proxy_response") as forward:
+            for path, method, login, status in (
+                ("static/plugin.js", "get", False, 401),
+                ("api/v3/resource_config/", "post", False, 401),
+                ("not-a-plugin-route/", "get", True, 404),
+                ("static/plugin.js", "post", True, 405),
+                ("api/v3/resource_config/", "post", True, 403),
+            ):
+                with self.subTest(path=path, method=method, login=login):
+                    request = self.request(path, method, login)
+                    DisableCSRFCheck(lambda req: None).process_request(request)
+                    self.assertEqual(SopsProxy.as_view()(request, path=path).status_code, status)
+            forward.assert_not_called()
+
+    @override_settings(CSRF_COOKIE_NAME="bkitsm_csrftoken")
+    def test_logged_in_write_with_csrf_reaches_forwarding(self):
+        path = "api/v3/resource_config/"
+        request = self.request(path, "post", login=True, csrf=True)
+        with patch.object(SopsProxy, "_created_proxy_response") as forward, patch.object(
+            SopsProxy, "_replace_host_on_redirect_location"
+        ), patch.object(SopsProxy, "_set_content_type"), patch(
+            "sops_proxy.views.get_django_response", return_value=HttpResponse("ok")
+        ):
+            response = SopsProxy.as_view()(request, path=path)
+        self.assertEqual(response.status_code, 200)
+        forward.assert_called_once_with(request, path)

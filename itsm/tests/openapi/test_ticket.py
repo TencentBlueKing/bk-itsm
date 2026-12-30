@@ -471,15 +471,11 @@ class TicketOpenTest(TestCase):
         resp = self.client.post(
             url, json.dumps(data), content_type="application/json"
         )
-        # custom_apigw_required 在 request 无 jwt 属性时返回 403
         self.assertEqual(resp.status_code, 403)
-    
-    
+
     @override_settings(MIDDLEWARE=("itsm.tests.middlewares.OverrideMiddleware",))
-    @mock.patch("itsm.component.decorators.JWTClient")
-    def test_proceed_approval_with_jwt_should_pass_auth(self, patch_jwt_client):
-        """有 JWT 认证请求 proceed_approval 应通过鉴权层（业务逻辑取决于数据）"""
-        patch_jwt_client.is_valid.return_value = True
+    def test_proceed_approval_with_jwt_should_pass_auth(self):
+        """已验签且应用已验证的请求可以进入业务层。"""
         url = "/openapi/ticket/proceed_approval/"
         data = {
             "process_inst_id": "NONEXISTENT_SN",
@@ -495,11 +491,9 @@ class TicketOpenTest(TestCase):
         self.assertNotEqual(resp.status_code, 403)
         
     
-    @override_settings(
-        BK_APIGW_REQUIRE_EXEMPT=True,
-    )
-    def test_proceed_approval_exempt_mode_should_pass(self):
-        """BK_APIGW_REQUIRE_EXEMPT=True 时（开发模式）应跳过鉴权直接进入业务逻辑"""
+    @override_settings(ENVIRONMENT="dev", RUN_VER="open", BK_APIGW_REQUIRE_EXEMPT=True)
+    def test_proceed_approval_local_dev_exempt_mode_should_pass(self):
+        """只有显式开启豁免的本地开发才允许回环请求直连。"""
         url = "/openapi/ticket/proceed_approval/"
         data = {
             "process_inst_id": "NONEXISTENT_SN",

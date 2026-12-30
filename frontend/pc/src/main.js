@@ -78,6 +78,22 @@ Vue.use(vClickOutside);
 window.$ = $;
 window.monaco = monaco;
 
+$.ajaxPrefilter((options, originalOptions, xhr) => {
+  if (/^(GET|HEAD|OPTIONS|TRACE)$/i.test(options.type)) return;
+
+  let url;
+  try {
+    url = new URL(options.url, document.baseURI);
+  } catch (e) {
+    return;
+  }
+  const proxyPath = new URL(`${window.SITE_URL}o/bk_sops/`, document.baseURI).pathname;
+  if (url.origin !== window.location.origin || !url.pathname.startsWith(proxyPath)) return;
+
+  const token = cookie.parse(document.cookie)[window.BKAPP_CSRF_COOKIE_NAME];
+  if (token) xhr.setRequestHeader('X-CSRFToken', token);
+});
+
 Vue.use(bkMagic);
 
 Vue.use(Input);

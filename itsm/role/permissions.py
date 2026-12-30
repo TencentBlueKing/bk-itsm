@@ -47,7 +47,7 @@ class UserGroupPermission(IamAuthPermit):
             apply_actions = ["user_group_view"]
         elif view.action in ["destroy"]:
             apply_actions = ["user_group_delete"]
-        elif view.action in ["update"]:
+        elif view.action in ["update", "partial_update"]:
             apply_actions = ["user_group_edit"]
 
         return self.iam_auth(request, apply_actions, obj)
