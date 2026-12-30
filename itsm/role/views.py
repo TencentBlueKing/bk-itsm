@@ -23,7 +23,9 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from itsm.component.constants import ADMIN_CHOICES, DEFAULT_PROJECT_PROJECT_KEY
@@ -81,6 +83,16 @@ class UserRoleModelViewSet(DynamicListModelMixin, AuthModelViewSet):
         "role_type": ["exact", "in"],
         "name": ["exact", "contains", "startswith", "icontains"],
     }
+
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        # 保留项目错误响应结构，仅将用户组更新校验失败转换为 HTTP 400。
+        if (
+            getattr(self, "action", None) in ("update", "partial_update")
+            and isinstance(exc, ValidationError)
+        ):
+            response.status_code = status.HTTP_400_BAD_REQUEST
+        return response
 
     def get_queryset(self):
         if not self.request.query_params.get("page_size"):

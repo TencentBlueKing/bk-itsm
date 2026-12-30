@@ -26,7 +26,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 import os
 import traceback
 from functools import wraps
+from ipaddress import ip_address
 
+from apigw_manager.apigw.providers import DecodedJWT
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse, HttpResponse
@@ -287,42 +289,38 @@ def fbv_exception_handler(view_func):
     return _exception_handler
 
 
-# def custom_apigw_required(view_func):
-#     """apigw装饰器"""
-#
-#     @wraps(view_func)
-#     def _wrapped_view(self, request, *args, **kwargs):
-#         request.jwt = JWTClient(request)
-#         if not request.jwt.is_valid:
-#             return jwt_invalid_view(request)
-#         return view_func(self, request, *args, **kwargs)
-#
-#     return _wrapped_view
+def is_local_apigw_exempt(request):
+    if (
+        settings.ENVIRONMENT != "dev"
+        or settings.RUN_VER == "ieod"
+        or getattr(settings, "BK_APIGW_REQUIRE_EXEMPT", False) is not True
+        or request.META.get("HTTP_X_BKAPI_JWT")
+    ):
+        return False
+    try:
+        return ip_address(request.META.get("REMOTE_ADDR", "")).is_loopback
+    except ValueError:
+        return False
+
+
+def has_verified_gateway_app(request):
+    app = getattr(request, "app", None)
+    return (
+        isinstance(getattr(request, "jwt", None), DecodedJWT)
+        and getattr(app, "verified", False) is True
+        and bool(getattr(app, "bk_app_code", None))
+    )
+
+
+def apigw_forbidden():
+    return HttpResponse(status=403, content="This API can only be accessed through API gateway")
 
 
 def custom_apigw_required(view_func):
-    """apigw装饰器"""
-
     @wraps(view_func)
     def _wrapped_view(self, request, *args, **kwargs):
-
-        exempt = getattr(settings, "BK_APIGW_REQUIRE_EXEMPT", False)
-        if exempt:
-            return view_func(self, request, *args, **kwargs)
-
-        if settings.RUN_VER == "ieod":
-            return view_func(self, request, *args, **kwargs)
-
-        if not hasattr(request, "jwt"):
-            logger.warning(
-                "can not found jwt in request, "
-                "make sure ApiGatewayJWTGenericMiddleware is config in middlewares or receive jwt is valid"
-                # noqa
-            )
-            return HttpResponse(
-                status=403, content="This API can only be accessed through API gateway"
-            )
-
+        if not (has_verified_gateway_app(request) or is_local_apigw_exempt(request)):
+            return apigw_forbidden()
         return view_func(self, request, *args, **kwargs)
 
     return _wrapped_view

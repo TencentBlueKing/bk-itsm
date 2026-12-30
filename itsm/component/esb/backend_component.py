@@ -27,17 +27,14 @@ from abc import abstractmethod
 
 from json import JSONDecodeError
 
-import urllib
-import traceback
-
 import jmespath
-import requests
 
 from django.conf import settings
 
 from config import APP_ID, APP_TOKEN, RUN_VER
 
 from blueapps.utils import get_request
+from common.http_security import build_system_url, guarded_request, validate_outbound_url
 from common.log import logger
 from itsm.component.constants import ResponseCodeStatus
 from itsm.component.utils.auth import get_tapd_oauth_url
@@ -65,8 +62,9 @@ class BaseClient(object):
         except BaseException:
             pass
 
-        client = self.get_client(data)
         url = self.build_absolute_url(path, domain)
+        validate_outbound_url(url)
+        client = self.get_client(data)
 
         # 根据__env__强制取消测试环境
         if data.pop("__env__", None) == "product":
@@ -125,13 +123,11 @@ class BaseClient(object):
         :return:
         """
 
-        return requests.request(
+        kwargs.setdefault("timeout", 20)
+        return guarded_request(
             "POST",
             url,
             data=data,
-            verify=False,
-            timeout=20,
-            headers=kwargs.get("headers"),
             **kwargs
         )
 
@@ -145,7 +141,7 @@ class OpenClient(BaseClient):
     @classmethod
     def build_absolute_url(cls, path, domain=None):
         system_domain = domain if domain else cls.domain
-        return urllib.parse.urljoin(system_domain, path)
+        return build_system_url(system_domain, path)
 
     @classmethod
     def get_client(cls, data):
@@ -170,7 +166,7 @@ class IeodClient(BaseClient):
     @classmethod
     def build_absolute_url(cls, path, domain=None):
         system_domain = domain if domain else cls.domain
-        return urllib.parse.urljoin(system_domain, path)
+        return build_system_url(system_domain, path)
 
     @classmethod
     def get_common_args(self, username):

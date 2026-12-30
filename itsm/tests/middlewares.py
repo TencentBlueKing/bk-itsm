@@ -23,6 +23,8 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+from apigw_manager.apigw.authentication import ApiGatewayJWTAppMiddleware
+from apigw_manager.apigw.providers import DecodedJWT
 from django.utils.deprecation import MiddlewareMixin
 
 
@@ -40,7 +42,8 @@ class OverrideMiddleware(MiddlewareMixin):
         request.permission_exempt = True
         request.META.update({"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"})
 
-        request.jwt = {}
+        request.jwt = DecodedJWT("test-gateway", {})
+        request.app = ApiGatewayJWTAppMiddleware.App(bk_app_code="test-app", verified=True)
 
 
 class OverrideTestMiddleware(MiddlewareMixin):

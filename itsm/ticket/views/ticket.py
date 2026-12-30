@@ -40,8 +40,9 @@ from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.utils.translation import gettext as _
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.generics import get_object_or_404
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework_extensions.cache.decorators import cache_response
 
@@ -49,6 +50,7 @@ from common.log import logger
 from common.redis import Cache
 from common.template.template import Template
 from config.default import OUT_LINK
+from iam.exceptions import AuthFailedException
 from itsm.component.cache_keys import ticket_cache_key
 from itsm.component.constants import (
     CACHE_5MIN,
@@ -83,13 +85,14 @@ from itsm.component.constants import (
     ORGANIZATION,
     SUSPENDED,
     LEN_X_LONG,
+    PUBLIC_PROJECT_PROJECT_KEY,
 )
 from itsm.component.constants.flow import EXPORT_SUPPORTED_TYPE
 from itsm.component.dlls.component import ComponentLibrary
 from itsm.auth_iam.utils import IamRequest
 from itsm.component.drf import viewsets as component_viewsets
 from itsm.component.drf.pagination import CustomPageNumberPagination
-from itsm.component.drf.permissions import IamAuthSystemPermit
+from itsm.component.drf.permissions import IamAuthPermit, IamAuthSystemPermit
 from itsm.component.exceptions import (
     ComponentCallError,
     ComponentInvokeError,
@@ -106,6 +109,7 @@ from itsm.iadmin.contants import (
 )
 from itsm.iadmin.models import CustomNotice
 from itsm.postman.models import RemoteApiInstance
+from itsm.project.models import Project
 from itsm.service.models import Service, ServiceCatalog
 from itsm.service.validators import service_validate
 from itsm.service.serializers import ServiceSerializer
@@ -437,14 +441,16 @@ class TicketModelViewSet(ModelViewSet):
 
         return Response(fields)
 
-    @action(detail=False, methods=["post"])
+    @action(detail=False, methods=["post"], permission_classes=(IsAuthenticated,))
     def api_field_choices(self, request):
-        """
-        提单节点获取api选项，保持与单据相同权限
-        """
+        """加载 API 字段选项前校验实例所属项目的查看权限。"""
         try:
-            api_instance = RemoteApiInstance._objects.get(
-                id=request.data.get("api_instance_id")
+            api_instance = RemoteApiInstance.objects.select_related(
+                "remote_api__remote_system"
+            ).get(
+                id=request.data.get("api_instance_id"),
+                remote_api__is_deleted=False,
+                remote_api__remote_system__is_deleted=False,
             )
         except RemoteApiInstance.DoesNotExist:
             return Response(
@@ -455,6 +461,17 @@ class TicketModelViewSet(ModelViewSet):
                     "data": [],
                 }
             )
+
+        project_key = api_instance.remote_api.remote_system.project_key
+        if project_key != PUBLIC_PROJECT_PROJECT_KEY:
+            try:
+                project = Project.objects.get(pk=project_key, is_deleted=False)
+                allowed = IamAuthPermit().iam_auth(request, ["project_view"], project)
+            except (Project.DoesNotExist, AuthFailedException):
+                allowed = False
+            if not allowed:
+                raise PermissionDenied(_("您无权使用该 API 配置"))
+
         kv_relation = request.data.pop("kv_relation", None)
         params = {
             "params_%s" % key: value

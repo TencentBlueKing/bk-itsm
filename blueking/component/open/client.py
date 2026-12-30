@@ -34,6 +34,13 @@ import urllib.parse
 
 import requests
 
+from common.http_security import (
+    guarded_request,
+    is_trusted_gateway,
+    without_platform_headers,
+    without_platform_params,
+)
+
 from . import collections, conf
 from .utils import get_signature
 
@@ -142,30 +149,27 @@ class BaseComponentClient(object):
     def request(self, method, url, params=None, data=None, **kwargs):
         """Send request"""
         # determine whether access test environment of third-party system
-        headers = kwargs.pop("headers", {})
+        headers = without_platform_headers(kwargs.pop("headers", {}))
         if self.use_test_env:
             headers["x-use-test-env"] = "1"
         if self.language:
             headers["blueking-language"] = self.language
 
-        auth_header = self.build_auth_header(method, params, data, True)
-        headers["X-Bkapi-Authorization"] = json.dumps(auth_header)
+        if is_trusted_gateway(url, conf.COMPONENT_SYSTEM_HOST):
+            auth_header = self.build_auth_header(method, params or {}, data or {}, True)
+            headers["X-Bkapi-Authorization"] = json.dumps(auth_header)
+        else:
+            params = without_platform_params(params)
+            data = without_platform_params(data)
 
-        logger.debug(
-            "Calling %s %s with params=%s, data=%s, headers=%s",
+        logger.debug("Calling component method=%s", method)
+        kwargs.setdefault("timeout", 20)
+        return guarded_request(
             method,
             url,
-            params,
-            data,
-            headers,
-        )
-        return requests.request(
-            method,
-            url,
+            default_gateway=conf.COMPONENT_SYSTEM_HOST,
             params=params,
             data=json.dumps(data),
-            verify=False,
-            timeout=20,
             headers=headers,
             **kwargs
         )
@@ -186,37 +190,38 @@ class ComponentClientWithSignature(BaseComponentClient):
     def request(self, method, url, params=None, data=None, **kwargs):
         """Send request, will add "signature" parameter."""
         # determine whether access test environment of third-party system
-        headers = kwargs.pop("headers", {})
+        headers = without_platform_headers(kwargs.pop("headers", {}))
         if self.use_test_env:
             headers["x-use-test-env"] = "1"
         if self.language:
             headers["blueking-language"] = self.language
 
-        params, data = self.merge_params_data_with_common_args(
-            method, params, data, enable_app_secret=False
-        )
-        if method == "POST":
-            params = {}
-
-        url_path = urllib.parse.urlparse(url).path
-        # signature always in GET params
-        params.update(
-            {
+        if is_trusted_gateway(url, conf.COMPONENT_SYSTEM_HOST):
+            params, data = self.merge_params_data_with_common_args(
+                method, params, data, enable_app_secret=False
+            )
+            if method == "POST":
+                params = {}
+            url_path = urllib.parse.urlparse(url).path
+            params.update({
                 "bk_timestamp": int(time.time()),
                 "bk_nonce": random.randint(1, 2147483647),
-            }
-        )
-        params["bk_signature"] = get_signature(
-            method, url_path, self.app_secret, params=params, data=data
-        )
+            })
+            params["bk_signature"] = get_signature(
+                method, url_path, self.app_secret, params=params, data=data
+            )
+        else:
+            params = without_platform_params(params)
+            data = json.dumps(without_platform_params(data)) if data is not None else None
 
-        logger.debug("Calling %s %s with params=%s, data=%s", method, url, params, data)
-        return requests.request(
+        logger.debug("Calling signed component method=%s", method)
+        kwargs.setdefault("timeout", 20)
+        return guarded_request(
             method,
             url,
+            default_gateway=conf.COMPONENT_SYSTEM_HOST,
             params=params,
             data=data,
-            verify=False,
             headers=headers,
             **kwargs
         )

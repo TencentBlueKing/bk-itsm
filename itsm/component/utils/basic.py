@@ -61,6 +61,20 @@ LINE_BREAK_RE = re.compile(r"\r\n|\r|\n", re.I | re.U)
 IPV4_RE = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
 
 
+def is_openapi_path(path):
+    return path.startswith("/openapi/")
+
+
+def is_canonical_path(path):
+    return (
+        path.startswith("/")
+        and "//" not in path
+        and not any(char in path for char in "\\%?#")
+        and not any(ord(char) < 32 or ord(char) == 127 for char in path)
+        and not any(segment in (".", "..") for segment in path.split("/"))
+    )
+
+
 def merge_dict_list(dict_list):
     """合并字典列表为单个字典，后面的覆盖前面的"""
 

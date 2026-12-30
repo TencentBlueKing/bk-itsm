@@ -28,11 +28,12 @@ import time
 from typing import Dict
 
 import jmespath
-import requests
+from jinja2.sandbox import SandboxedEnvironment
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext as _
 
+from common.http_security import guarded_request, is_trusted_gateway, without_platform_headers
 from common.log import logger
 from common.redis import Cache
 from common.template.template import Template
@@ -210,15 +211,13 @@ def get_custom_api_data(field):
                   "name": "bk_biz_name"
                 }
     """
-    from jinja2.sandbox import SandboxedEnvironment as Environment
-
     config = field.meta.get("api_config", {})
     kv_relation = field.kv_relation
     envs = field.ticket.meta.get("envs", {})
     method = config.get("method", "GET")
-    url = Environment().from_string(config.get("url", "")).render(envs)
+    url = SandboxedEnvironment().from_string(config.get("url", "")).render(envs)
     query_params = config.get("query_params", {})
-    headers = config.get("headers", {})
+    headers = without_platform_headers(config.get("headers", {}))
     body = config.get("body", {})
     ref_path = config.get("ref_path", "data")
 
@@ -228,20 +227,19 @@ def get_custom_api_data(field):
         "bk_username": settings.SYSTEM_USE_API_ACCOUNT,
     }
 
-    headers.update({"x-bkapi-authorization": json.dumps(auth_headers)})
-
     try:
-        response = requests.request(
+        if is_trusted_gateway(url):
+            headers["x-bkapi-authorization"] = json.dumps(auth_headers)
+        response = guarded_request(
             method,
             url,
             data=body,
             params=query_params,
             headers=headers,
             timeout=10,
-            verify=False,
         )
     except Exception as e:
-        raise GetCustomApiDataError("请求错误，error={}".format(e))
+        raise GetCustomApiDataError("外部接口请求失败") from e
 
     try:
         resp_data = response.json()

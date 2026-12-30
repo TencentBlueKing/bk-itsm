@@ -29,6 +29,7 @@ from django.utils.translation import gettext as _
 from rest_framework import serializers
 from rest_framework.fields import JSONField
 
+from common.http_security import UnsafeOutboundURL, validate_api_path, validate_outbound_url
 from common.template.template import Template
 from itsm.component.constants import (
     LEN_LONG,
@@ -143,6 +144,10 @@ class RemoteSystemSerializer(BaseModelSerializer):
         return value
 
     def validate_domain(self, value):
+        try:
+            validate_outbound_url(value)
+        except UnsafeOutboundURL as error:
+            raise ParamError(_("不合法的域名")) from error
         if DomainValidateService().is_safe_url(value):
             return value
         raise ParamError(_("不合法的域名"))
@@ -256,10 +261,10 @@ class RemoteApiSerializer(DynamicFieldsModelSerializer):
         return value
 
     def validate_path(self, value):
-        # path不能包含http和https
-        if "http://" in value or "https://" in value:
-            raise ParamError(_("接口路径不能包含http://或https://"))
-        return value
+        try:
+            return validate_api_path(value)
+        except UnsafeOutboundURL as error:
+            raise ParamError(_("接口路径必须是相对路径")) from error
 
     def validate_map_code(self, value):
         return validate_custom_script_disabled(value)

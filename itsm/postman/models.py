@@ -34,6 +34,7 @@ from django.db import models
 from django.forms import model_to_dict
 from django.utils.translation import gettext as _
 
+from common.http_security import UnsafeOutboundURL, validate_api_path, validate_outbound_url
 from common.log import logger
 from itsm.component.constants import (
     EMPTY_DICT,
@@ -327,17 +328,24 @@ class RemoteApi(ObjectManagerMixin, Model):
           ``system_info["domain"]`` 必须通过 ``DomainValidateService`` 白名单校验，
           以与 ``RemoteSystemSerializer.validate_domain`` 保持同语义；不通过则抛
           ``ParamError``，由调用方（``imports``）按单条失败计入 failed。
-        - 命中已有 ``RemoteSystem`` 时不重新校验存量 domain，避免历史数据导致
-          整批导入失败。
+        - 命中已有 ``RemoteSystem`` 时保留存量域名正则语义，但仍拒绝解析到危险地址。
         """
 
         system_info = item.pop("system_info", None)
         common = {"creator": operator, "updated_by": operator, "is_builtin": is_builtin}
+        try:
+            validate_api_path(item.get("path", ""))
+        except UnsafeOutboundURL as error:
+            raise ParamError(_("接口路径必须是相对路径")) from error
 
         try:
             remote_system = RemoteSystem.objects.get(code=system_info["code"])
         except RemoteSystem.DoesNotExist:
             domain = (system_info or {}).get("domain", "")
+            try:
+                validate_outbound_url(domain)
+            except UnsafeOutboundURL as error:
+                raise ParamError(_("不合法的域名")) from error
             if not DomainValidateService().is_safe_url(domain):
                 raise ParamError(
                     _("RemoteSystem.domain 不在白名单内: %s") % domain
@@ -347,6 +355,13 @@ class RemoteApi(ObjectManagerMixin, Model):
             system_info.pop("admin", None)
             system_info["project_key"] = PUBLIC_PROJECT_PROJECT_KEY
             remote_system = RemoteSystem.objects.create(**system_info)
+
+        else:
+            if remote_system.domain:
+                try:
+                    validate_outbound_url(remote_system.domain)
+                except UnsafeOutboundURL as error:
+                    raise ParamError(_("不合法的域名")) from error
 
         item.update(common)
         item["remote_system"] = remote_system
