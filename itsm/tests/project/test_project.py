@@ -153,6 +153,10 @@ class TestMigrationProjectAuthz(TestCase):
         Project.objects.all().delete()
         self.proj_old = Project.objects.create(key="old_proj", name="old")
         self.proj_new = Project.objects.create(key="new_proj", name="new")
+        self.migration_data = {
+            "resource_type": "service", "resource_id": 1,
+            "old_project_key": "old_proj", "new_project_key": "new_proj",
+        }
 
     def tearDown(self):
         Project.objects.all().delete()
@@ -163,25 +167,28 @@ class TestMigrationProjectAuthz(TestCase):
     @mock.patch(
         "itsm.auth_iam.utils.IamRequest.batch_resource_multi_actions_allowed"
     )
-    def test_migration_rejects_when_target_project_not_authorized(
-        self, mock_batch, _permit
+    @mock.patch(
+        "itsm.project.handler.migration_handler.MigrationHandlerDispatcher.migrate"
+    )
+    def test_migration_rejects_incomplete_project_permissions(
+        self, mock_migrate, mock_batch, _permit
     ):
-        mock_batch.return_value = {
-            "old_proj": {"project_edit": True},
-            "new_proj": {"project_edit": False},
-        }
-        resp = self.client.post(
-            "/api/project/projects/migration_project/",
-            data={
-                "resource_type": "service",
-                "resource_id": 1,
-                "old_project_key": "old_proj",
-                "new_project_key": "new_proj",
-            },
-            content_type="application/json",
-        )
-
-        self.assertEqual(resp.status_code, 403)
+        for allowed in (
+            {},
+            {"old_proj": {"project_edit": True}},
+            {"new_proj": {"project_edit": True}},
+            {"old_proj": {"project_edit": True}, "new_proj": {"project_edit": False}},
+            {"old_proj": {"project_edit": False}, "new_proj": {"project_edit": True}},
+            {"old_proj": {"project_edit": True}, "new_proj": {"project_edit": 1}},
+        ):
+            with self.subTest(allowed=allowed):
+                mock_batch.return_value = allowed
+                resp = self.client.post(
+                    "/api/project/projects/migration_project/",
+                    data=self.migration_data, content_type="application/json",
+                )
+                self.assertEqual(resp.status_code, 403)
+                mock_migrate.assert_not_called()
 
     @override_settings(MIDDLEWARE=("itsm.tests.middlewares.OverrideMiddleware",))
     @mock.patch("itsm.component.drf.permissions.IamAuthPermit.has_permission",
@@ -201,12 +208,7 @@ class TestMigrationProjectAuthz(TestCase):
         }
         resp = self.client.post(
             "/api/project/projects/migration_project/",
-            data={
-                "resource_type": "service",
-                "resource_id": 1,
-                "old_project_key": "old_proj",
-                "new_project_key": "new_proj",
-            },
+            data=self.migration_data,
             content_type="application/json",
         )
 
@@ -219,13 +221,63 @@ class TestMigrationProjectAuthz(TestCase):
     def test_migration_rejects_when_project_not_exists(self, _permit):
         resp = self.client.post(
             "/api/project/projects/migration_project/",
-            data={
-                "resource_type": "service",
-                "resource_id": 1,
-                "old_project_key": "old_proj",
-                "new_project_key": "ghost_proj",
-            },
+            data=dict(self.migration_data, new_project_key="ghost_proj"),
             content_type="application/json",
         )
 
         self.assertEqual(resp.status_code, 403)
+
+    @override_settings(MIDDLEWARE=("itsm.tests.middlewares.OverrideMiddleware",))
+    @mock.patch("itsm.component.drf.permissions.IamAuthPermit.has_permission", return_value=True)
+    @mock.patch("itsm.auth_iam.utils.IamRequest.batch_resource_multi_actions_allowed")
+    @mock.patch("itsm.project.handler.migration_handler.MigrateIamRequest.grant_or_revoke_instance_permission")
+    @mock.patch("itsm.project.handler.migration_handler.Service")
+    @mock.patch("itsm.project.handler.migration_handler.ServiceCatalog")
+    @mock.patch("itsm.project.handler.migration_handler.CatalogService")
+    @mock.patch("itsm.project.handler.migration_handler.Ticket")
+    def test_service_migration_requires_permissions_and_does_not_expand_them(
+        self, tickets, _bindings, _catalogs, services, grant, batch, _permit
+    ):
+        required = {"service_manage": True, "ticket_view": True}
+        for permissions, expected_status in (
+            ({}, 403),
+            ({"service_manage": False, "ticket_view": True}, 403),
+            ({"service_manage": True}, 403),
+            ({"service_manage": 1, "ticket_view": True}, 403),
+            (required, 200),
+            (dict(required, service_view=False), 200),
+            (dict(required, service_view=True), 200),
+        ):
+            with self.subTest(permissions=permissions):
+                service = mock.Mock(
+                    id=1, project_key="old_proj", creator="owner", bounded_catalogs=["root"],
+                    auth_resource={"resource_type": "service"},
+                )
+                service.name = "restricted"
+                ticket = mock.Mock(project_key="old_proj")
+                services.objects.filter.return_value.first.return_value = service
+                tickets.objects.filter.return_value = [ticket]
+                grant.reset_mock()
+                batch.side_effect = [
+                    {"old_proj": {"project_edit": True}, "new_proj": {"project_edit": True}},
+                    {"1": permissions},
+                ]
+                resp = self.client.post(
+                    "/api/project/projects/migration_project/",
+                    data=self.migration_data, content_type="application/json",
+                )
+                self.assertEqual(resp.status_code, expected_status)
+                if expected_status == 403:
+                    service.save.assert_not_called()
+                    ticket.save.assert_not_called()
+                    grant.assert_not_called()
+                    self.assertEqual((service.project_key, ticket.project_key), ("old_proj", "old_proj"))
+                else:
+                    service.save.assert_called_once()
+                    ticket.save.assert_called_once()
+                    self.assertEqual((service.project_key, ticket.project_key), ("new_proj", "new_proj"))
+                    expected_actions = ["service_manage", "ticket_view"]
+                    if permissions.get("service_view") is True:
+                        expected_actions.insert(1, "service_view")
+                    self.assertEqual(grant.call_args.args[0], expected_actions)
+                    self.assertEqual(grant.call_args.kwargs, {"operate": "grant", "project_key": "new_proj"})

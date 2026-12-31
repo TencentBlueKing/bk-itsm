@@ -30,7 +30,6 @@ import json
 import time
 from datetime import datetime
 from itertools import chain
-from json import JSONDecodeError
 from urllib.parse import urlparse
 
 import requests
@@ -3195,6 +3194,8 @@ class Ticket(Model, BaseTicket):
             # 填充默认值
             default = ticket_field.pop("default", "")
             if default:
+                if isinstance(default, str) and ticket_field["type"] not in FIELD_IGNORE_ESCAPE:
+                    default = texteditor_escape(default)
                 ticket_field.update(_value=default)
 
             # 特殊字段：工单状态
@@ -3238,14 +3239,7 @@ class Ticket(Model, BaseTicket):
                 isinstance(ticket_field.value, str)
                 and ticket_field.type not in FIELD_IGNORE_ESCAPE
             ):
-                need_escape = True
-                try:
-                    json.loads(ticket_field.value)
-                    need_escape = False
-                except JSONDecodeError:
-                    pass
-                if need_escape:
-                    ticket_field.value = texteditor_escape(ticket_field.value)
+                ticket_field.value = texteditor_escape(ticket_field.value)
 
             ticket_field.choice = fields_map[ticket_field.key].get("choice", [])
             language_config = (
@@ -3272,6 +3266,11 @@ class Ticket(Model, BaseTicket):
                 if ticket_field.type == "FILE":
                     bind_attachments(self.pk, [field["_value"]], operator=operator)
                 ticket_field.value = field["_value"]
+                if (
+                    isinstance(ticket_field.value, str)
+                    and ticket_field.type not in FIELD_IGNORE_ESCAPE
+                ):
+                    ticket_field.value = texteditor_escape(ticket_field.value)
                 ticket_field.save()
 
     def update_ticket_before_enter(self, status):

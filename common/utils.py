@@ -22,6 +22,7 @@ NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
+from html import escape
 from typing import Pattern, List
 from urllib.parse import urlparse
 
@@ -94,7 +95,7 @@ def texteditor_escape(str_escape, unsupported_tags=None):
         return parser.get_html()
     except Exception as e:
         logger.error("js脚本注入检测发生异常，错误信息：%s" % e)
-        return str_escape
+        return escape(str_escape)
 
 
 def cmp(a, b):

@@ -27,15 +27,17 @@ __author__ = "蓝鲸智云"
 __copyright__ = "Copyright © 2025 Tencent BlueKing. All Rights Reserved."
 
 import json
+from html import escape
 
 import mock
 from blueapps.core.celery.celery import app
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
+from common.utils import texteditor_escape
 from itsm.component.constants import APPROVAL_STATE
 from itsm.service.models import CatalogService, Service
-from itsm.ticket.models import Ticket, Status, AttentionUsers
+from itsm.ticket.models import Ticket, TicketField, Status, AttentionUsers
 
 
 class TicketTest(TestCase):
@@ -51,6 +53,52 @@ class TicketTest(TestCase):
     def tearDown(self):
         Ticket.objects.all().delete()
         AttentionUsers.objects.all().delete()
+
+    @mock.patch("itsm.ticket.models.ticket.bulk_update")
+    @mock.patch("itsm.ticket.models.ticket.bind_attachments")
+    def test_field_cleaning_on_both_write_paths(self, *_):
+        html = '<img src=x onerror=alert(1)>'
+        for write, value_key in (
+            (Ticket.fill_state_fields, "value"),
+            (Ticket.update_ticket_fields, "_value"),
+        ):
+            for kind, value in (
+                ("RICHTEXT", html), ("RICHTEXT", json.dumps(html)),
+                ("STRING", json.dumps(html)), ("TEXT", html),
+                ("RICHTEXT", "<p><strong>正常内容</strong></p>"), ("TEXT", "第一行\n第二行"),
+                ("TEXT", '\n2 < 3 > 1 & "双引号" \'单引号\'\n&lt;literal&gt;\n'),
+                ("STRING", 'List<int> & "value" \'quoted\' &lt;literal&gt;'),
+                ("TABLE", [{"column": "value"}]), ("CUSTOMTABLE", [{"column": "value"}]),
+                ("CUSTOM-FORM", {"field": "value"}), ("FILE", '{"file": "path"}'),
+            ):
+                with self.subTest(write=write.__name__, kind=kind, value=value):
+                    field = TicketField(key="body", type=kind, meta={})
+                    field.save = mock.Mock()
+                    ticket = mock.Mock(pk=1)
+                    ticket.fields.filter.return_value = [field]
+                    write(ticket, [{"key": "body", value_key: value}])
+                    if kind == "RICHTEXT":
+                        self.assertNotIn("onerror", field.value)
+                    if kind != "RICHTEXT" or "onerror" not in str(value):
+                        self.assertEqual(field.value, value)
+                    if kind in ("TEXT", "STRING"):
+                        write(ticket, [{"key": "body", value_key: field.value}])
+                        self.assertEqual(field.value, value)
+
+    def test_richtext_parser_failure_returns_escaped_text(self):
+        value = '<img src=x onerror=alert(1)><a href>'
+        self.assertEqual(texteditor_escape(value), escape(value))
+
+    @mock.patch("itsm.ticket.models.ticket.TicketField.objects.bulk_create")
+    @mock.patch("itsm.ticket.models.ticket.TicketStatus.objects.get_status_choice", return_value=[])
+    def test_richtext_default_is_cleaned(self, _status, bulk_create):
+        ticket = Ticket(service_type="request")
+        ticket.flow = mock.Mock(table={"fields": []}, fields={
+            "body": {"id": 1, "key": "body", "type": "RICHTEXT",
+                     "default": json.dumps('<img src=x onerror=alert(1)>')},
+        })
+        ticket.prepare_all_fields()
+        self.assertNotIn("onerror", bulk_create.call_args.args[0][0].value)
 
     @override_settings(MIDDLEWARE=("itsm.tests.middlewares.OverrideMiddleware",))
     @mock.patch("itsm.ticket.permissions.TicketPermissionValidate.has_permission")

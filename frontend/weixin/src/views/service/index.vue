@@ -111,7 +111,12 @@
                 <i :class="['itsm-mobile-icon', service.favorite ? 'icon-favorite orange': 'icon-favorite-o']"></i>
               </span>
             </div>
-            <div class="name" v-html="service.highlightName"></div>
+            <div class="name">
+              <span
+                v-for="(part, index) in service.highlightName"
+                :key="index"
+                :style="{ color: index === 1 ? '#3a84ff' : '' }">{{ part }}</span>
+            </div>
             <div class="category">{{ service.key }}</div>
           </li>
         </ul>
@@ -129,6 +134,7 @@ import { ref, Ref, reactive, onMounted } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
 import { ITicketService } from '../../typings/ticket'
+import { splitHighlight } from '../../utils/tool'
 
 interface IState {
   searchResultList: Array<ITicketService>,
@@ -189,10 +195,9 @@ export default {
       if (str) {
         searchFocus.value = true
         const list: Array<any> = []
-        const reg = new RegExp(str, 'i')
         serviceList.initList.forEach(item => {
-          if (reg.test(item.name) && list.length < 6) {
-            const highlightName = item.name.replace(reg, `<span style="color: #3a84ff;">${str}</span>`)
+          const highlightName = splitHighlight(item.name, str)
+          if (highlightName.length > 1 && list.length < 6) {
             list.push(Object.assign({}, item, { highlightName }))
           }
         })

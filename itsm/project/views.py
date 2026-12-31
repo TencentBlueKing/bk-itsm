@@ -193,7 +193,9 @@ class ProjectViewSet(component_viewsets.AuthModelViewSet):
         allowed = iam_client.batch_resource_multi_actions_allowed(
             ["project_edit"], resources
         )
-        if not all(item.get("project_edit") for item in allowed.values()):
+        if not all(
+            allowed.get(str(p.key), {}).get("project_edit") is True for p in projects
+        ):
             self.permission_denied(request, message=_("源项目或目标项目缺少编辑权限"))
 
         MigrationHandlerDispatcher(resource_type=data["resource_type"]).migrate(

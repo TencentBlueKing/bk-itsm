@@ -55,3 +55,14 @@ export const debounce = (fn: any, wait: number) => {
     }, wait)
   }
 }
+
+export const splitHighlight = (text: string, keyword: string): string[] => {
+  const literal = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = keyword ? new RegExp(literal, 'i').exec(text) : null
+  if (!match) {
+    return [text]
+  }
+  const index = match.index
+  const end = index + match[0].length
+  return [text.slice(0, index), text.slice(index, end), text.slice(end)]
+}
