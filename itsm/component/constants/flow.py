@@ -330,7 +330,10 @@ SOURCE_CHOICES = [
     ("CUSTOM_API", "自定义API"),
 ]
 
-FIELD_IGNORE_ESCAPE = ["FILE", "TEXT"]
+# 纯文本由前端文本插值展示，保留原始字符；HTML 清洗不应用于结构化数据。
+FIELD_IGNORE_ESCAPE = [
+    "TEXT", "STRING", "FILE", "TABLE", "CUSTOMTABLE", "SOPS_TEMPLATE", "CUSTOM-FORM", "DEVOPS_TEMPLATE"
+]
 
 LAYOUT_CHOICES = [
     ("COL_6", "半行"),

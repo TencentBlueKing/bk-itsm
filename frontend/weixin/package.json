@@ -74,6 +74,7 @@
     "alloyfinger": "^0.1.16",
     "axios": "^0.30.0",
     "dayjs": "^1.10.2",
+    "dompurify": "3.5.2",
     "fastclick": "^1.0.6",
     "jsonp": "^0.2.1",
     "lodash": "^4.17.20",

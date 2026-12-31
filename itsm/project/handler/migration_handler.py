@@ -27,6 +27,7 @@ from abc import abstractmethod
 
 from django.db import transaction
 from django.utils.translation import gettext as _
+from rest_framework.exceptions import PermissionDenied
 
 from itsm.component.constants import DEFAULT_PROJECT_PROJECT_KEY
 from itsm.component.exceptions import (
@@ -75,6 +76,12 @@ class MigrationHandlerBase(object):
     def iam_auth(
         self, request, apply_actions, obj=None, project_key=DEFAULT_PROJECT_PROJECT_KEY
     ):
+        auth_actions = self.get_auth_actions(request, apply_actions, obj, project_key)
+        return self.auth_result(auth_actions, apply_actions)
+
+    def get_auth_actions(
+        self, request, apply_actions, obj=None, project_key=DEFAULT_PROJECT_PROJECT_KEY
+    ):
 
         resources = []
         if obj:
@@ -92,25 +99,18 @@ class MigrationHandlerBase(object):
             auth_actions = iam_client.batch_resource_multi_actions_allowed(
                 set(apply_actions), resources, project_key=project_key
             )
-            auth_actions = auth_actions.get(resources[0]["resource_id"], {})
+            auth_actions = auth_actions.get(str(resources[0]["resource_id"]), {})
         else:
             auth_actions = iam_client.resource_multi_actions_allowed(apply_actions, [])
 
-        if self.auth_result(auth_actions, apply_actions):
-            return True
-
-        return False
+        return auth_actions
 
     @staticmethod
     def auth_result(auth_actions, actions):
         """
         认证结果解析
         """
-        denied_actions = []
-        for action, result in auth_actions.items():
-            if action in actions and result is False:
-                denied_actions.append(action)
-        return len(denied_actions) == 0
+        return all(auth_actions.get(action) is True for action in actions)
 
 
 class ServiceMigrationHandler(MigrationHandlerBase):
@@ -125,10 +125,13 @@ class ServiceMigrationHandler(MigrationHandlerBase):
         if ready_migrate_service is None:
             return
         actions = ["service_manage", "ticket_view"]
+        auth_actions = self.get_auth_actions(
+            request, actions + ["service_view"], ready_migrate_service, old_project_key
+        )
 
         # 鉴权，用户是否有该资源的service_manage权限，有的话才可以进行迁移
-        if not self.iam_auth(request, actions, ready_migrate_service, old_project_key):
-            raise NoMigratePermission(
+        if not self.auth_result(auth_actions, actions):
+            raise PermissionDenied(
                 _(
                     "您当前没有权限迁移该服务，您在权限中心没有该服务的权限，service_name={}".format(
                         ready_migrate_service.name
@@ -175,8 +178,9 @@ class ServiceMigrationHandler(MigrationHandlerBase):
                 ticket.project_key = new_project_key
                 ticket.save()
 
-        # 权限中心授权
+        # 只迁移已确认拥有的权限，避免为迁移者额外授予 service_view。
         actions = ["service_manage", "service_view", "ticket_view"]
+        actions = [action for action in actions if auth_actions.get(action) is True]
         self.grant_or_revoke_instance_permission(
             request, actions, ready_migrate_service, "grant"
         )

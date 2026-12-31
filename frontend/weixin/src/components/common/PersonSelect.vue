@@ -55,7 +55,12 @@
                   :model-value="selected.some(person => person.username === item.username)"
                   class="select-checkbox"
                   @click="onSelectPerson(item)" />
-                <span v-if="!!searchValue" v-html="item.highlightName" />
+                <span v-if="!!searchValue">
+                  <span
+                    v-for="(part, index) in item.highlightName"
+                    :key="index"
+                    :style="{ color: index === 1 ? '#3a84ff' : '' }">{{ part }}</span>
+                </span>
                 <span v-else>{{ item.username }}({{ item.display_name }})</span>
               </div>
             </li>
@@ -80,7 +85,7 @@
 <script lang="ts">
 import { defineComponent, ref, toRefs, watch } from 'vue'
 import jsonp from 'jsonp'
-import { debounce } from '../../utils/tool'
+import { debounce, splitHighlight } from '../../utils/tool'
 
 interface IUserItem {
   id: number,
@@ -156,9 +161,8 @@ export default defineComponent({
           }
           return false
         }).map((item: IUserItem) => {
-          const reg = new RegExp(value, 'i')
           const names = `${item.username}(${item.display_name})`
-          const highlightName = names.replace(reg, `<span style="color: #3a84ff;">${value}</span>`)
+          const highlightName = splitHighlight(names, value)
           return {
             ...item,
             highlightName

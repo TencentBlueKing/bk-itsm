@@ -24,12 +24,13 @@
   <not-support v-if="!isViewMode" :item="item" />
   <p v-else class="common-view-field">
     <label class="view-label">{{ item.name }}</label>
-    <span v-if="item.value" class="view-value richtext-ui" v-html="item.value" />
+    <span v-if="item.value" class="view-value richtext-ui" v-html="safeHtml" />
     <span v-else class="view-value">--</span>
   </p>
 </template>
 <script lang="ts">
 import { defineComponent, toRefs, computed } from 'vue'
+import DOMPurify from 'dompurify'
 import NotSupport from '../notSupport.vue'
 
 export default defineComponent({
@@ -49,6 +50,9 @@ export default defineComponent({
   },
   setup(props) {
     const { item } =  toRefs(props)
+    const safeHtml = computed(() => DOMPurify.isSupported ? DOMPurify.sanitize(item.value.value || '', {
+      USE_PROFILES: { html: true }
+    }) : '')
 
     const isRequire = computed(() => item.value.validate_type === 'REQUIRE')
     // 校验规则
@@ -62,6 +66,7 @@ export default defineComponent({
     return {
       // eslint-disable-next-line vue/no-dupe-keys
       item,
+      safeHtml,
       validate
     }
   }
