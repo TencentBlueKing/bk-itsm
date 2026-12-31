@@ -53,7 +53,7 @@ from itsm.trigger.serializers import (
 from itsm.workflow.models import Workflow
 from .api import import_trigger
 from .validators import BulkTriggerRuleValidator
-from .permissions import WorkflowTriggerPermit
+from .permissions import TriggerPartPermit, WorkflowTriggerPermit
 from ..component.drf.exception import ValidationError
 
 
@@ -264,13 +264,15 @@ class TriggerRuleViewSet(component_viewsets.AuthWithoutResourceModelViewSet):
 
     queryset = TriggerRule.objects.all()
     serializer_class = TriggerRuleSerializer
+    permission_classes = (TriggerPartPermit,)
     filter_fields = {"trigger_id": ["exact", "in"]}
 
     def get_queryset(self):
         if not self.request.query_params.get("page_size"):
             self.pagination_class = None
         query_set = super(TriggerRuleViewSet, self).get_queryset()
-        return query_set
+        # 过滤指向已软删除/不存在触发器的存量残留规则
+        return query_set.filter(trigger_id__in=Trigger.objects.values_list("id", flat=True))
 
 
 class ActionSchemaViewSet(component_viewsets.AuthWithoutResourceModelViewSet):
@@ -280,6 +282,7 @@ class ActionSchemaViewSet(component_viewsets.AuthWithoutResourceModelViewSet):
 
     queryset = ActionSchema.objects.all()
     serializer_class = ActionSchemaSerializer
+    permission_classes = (TriggerPartPermit,)
     filter_fields = {"id": ["exact", "in"]}
 
     def get_queryset(self):

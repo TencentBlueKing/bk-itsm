@@ -200,3 +200,217 @@ class TicketTriggerPermit(TicketPermissionValidate):
             return True
 
         return False
+
+
+class TriggerPartPermit(IamAuthPermit):
+    """触发器子资源（rules / action_schemas）鉴权。
+
+    TriggerRule、ActionSchema 本身没有 source_type / source_id，也没有 project_key，
+    默认的 IamAuthProjectViewPermit 在对象级检查时会直接放行。这里统一反查所属 Trigger，
+    再按触发器来源做权限校验：
+
+    - 读：triggers_view（与 TriggerViewSet retrieve 对齐）
+    - 写：workflow -> 所属服务 service_manage；task -> public_task_template_manage；
+          其他（ticket/basic）-> triggers_manage
+
+    存量软删除残留（触发器/流程/版本已软删）视为无归属：写入拒绝、对象访问拒绝，
+    列表只校验可解析归属的触发器，不因脏数据抛 500。
+    """
+
+    @staticmethod
+    def _trigger_ids_from_rules(rules):
+        return {rule.trigger_id for rule in rules if rule.trigger_id}
+
+    @staticmethod
+    def _schema_owner_triggers(schema_ids):
+        """返回 (schema 归属的活跃触发器列表, 无归属 schema_id 集合)。"""
+        from itsm.trigger.models import Trigger, TriggerRule
+
+        schema_ids = {sid for sid in schema_ids if sid}
+        if not schema_ids:
+            return [], set()
+        owner_ids = {sid: set() for sid in schema_ids}
+        for trigger_id, action_schemas in TriggerRule.objects.values_list(
+            "trigger_id", "action_schemas"
+        ):
+            if not trigger_id or not isinstance(action_schemas, (list, tuple, set)):
+                continue
+            for sid in set(action_schemas) & schema_ids:
+                owner_ids[sid].add(trigger_id)
+        all_trigger_ids = set().union(*owner_ids.values()) if owner_ids else set()
+        triggers_by_id = {
+            trigger.id: trigger
+            for trigger in Trigger.objects.filter(id__in=all_trigger_ids)
+        }
+        triggers = list(triggers_by_id.values())
+        unowned = {
+            sid for sid, tids in owner_ids.items() if not (tids & set(triggers_by_id))
+        }
+        return triggers, unowned
+
+    @staticmethod
+    def _triggers_of_schema_ids(schema_ids):
+        return TriggerPartPermit._schema_owner_triggers(schema_ids)[0]
+
+    @staticmethod
+    def triggers_of(objs):
+        from itsm.trigger.models import Trigger, TriggerRule, ActionSchema
+
+        rules, schema_ids = [], set()
+        for obj in objs:
+            if isinstance(obj, TriggerRule):
+                rules.append(obj)
+            elif isinstance(obj, ActionSchema):
+                schema_ids.add(obj.id)
+        trigger_ids = TriggerPartPermit._trigger_ids_from_rules(rules)
+        triggers = (
+            list(Trigger.objects.filter(id__in=trigger_ids)) if trigger_ids else []
+        )
+        if schema_ids:
+            existing_ids = {trigger.id for trigger in triggers}
+            for trigger in TriggerPartPermit._triggers_of_schema_ids(schema_ids):
+                if trigger.id not in existing_ids:
+                    triggers.append(trigger)
+        return triggers
+
+    @staticmethod
+    def _trigger_ids_from_data(data):
+        if isinstance(data, dict):
+            items = [data]
+        elif isinstance(data, (list, tuple)):
+            items = data
+        else:
+            items = []
+        trigger_ids = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            trigger_id = item.get("trigger_id")
+            if trigger_id is None:
+                continue
+            try:
+                trigger_ids.add(int(trigger_id))
+            except (TypeError, ValueError):
+                continue
+        return trigger_ids
+
+    def _authorize_trigger(self, request, trigger, write=False):
+        if not write:
+            return self.iam_auth(request, ["triggers_view"], trigger)
+        if trigger.source_type == SOURCE_WORKFLOW:
+            # 复刻 WorkflowTriggerPermit：流程/服务异常转 404，不透出 500
+            try:
+                workflow = WorkflowTriggerPermit.get_flow_or_raise_error(
+                    trigger.source_id
+                )
+                resource = workflow.get_iam_resource()
+            except ValueError:
+                raise Http404("对应的流程不存在或已删除，无法操作")
+            return self.iam_auth(request, ["service_manage"], resource)
+        if trigger.source_type == SOURCE_TASK:
+            return self.iam_auth(request, ["public_task_template_manage"])
+        # ticket / basic / 其他来源，沿用触发器级管理权限
+        return self.iam_auth(request, ["triggers_manage"], trigger)
+
+    def _check_triggers(self, request, triggers, write=False):
+        for trigger in triggers:
+            if not self._authorize_trigger(request, trigger, write=write):
+                return False
+        return True
+
+    def _check_trigger_ids(self, request, trigger_ids, write=True):
+        from itsm.trigger.models import Trigger
+
+        if not trigger_ids:
+            return False
+        triggers = list(Trigger.objects.filter(id__in=trigger_ids))
+        if len(triggers) != len(trigger_ids):
+            # 触发器不存在或已软删除：按不存在/无权限处理
+            raise Http404("对应的触发器不存在或已删除，无法操作")
+        return self._check_triggers(request, triggers, write=write)
+
+    @staticmethod
+    def _triggers_of_queryset(view, queryset):
+        from itsm.trigger.models import Trigger, TriggerRule, ActionSchema
+
+        model = getattr(getattr(view, "queryset", None), "model", None)
+        if model is TriggerRule:
+            trigger_ids = set(queryset.values_list("trigger_id", flat=True))
+            return list(Trigger.objects.filter(id__in=trigger_ids))
+        if model is ActionSchema:
+            schema_ids = set(queryset.values_list("id", flat=True))
+            return TriggerPartPermit._triggers_of_schema_ids(schema_ids)
+        return TriggerPartPermit.triggers_of(queryset)
+
+    def has_permission(self, request, view):
+        from itsm.trigger.models import ActionSchema
+
+        if getattr(view, "detail", False) and request.method in permissions.SAFE_METHODS:
+            # 详情读权限交给 has_object_permission
+            return True
+
+        if view.action == "list":
+            queryset = view.filter_queryset(view.get_queryset())
+            model = getattr(getattr(view, "queryset", None), "model", None)
+            if model is ActionSchema:
+                schema_ids = set(queryset.values_list("id", flat=True))
+                triggers, unowned = TriggerPartPermit._schema_owner_triggers(schema_ids)
+                if unowned:
+                    # 无归属的孤儿 action schema 不对外暴露
+                    return False
+                return self._check_triggers(request, triggers, write=False)
+            triggers = self._triggers_of_queryset(view, queryset)
+            # 无归属的存量残留行不在此处阻断整个列表；对象级接口会拒绝
+            return self._check_triggers(request, triggers, write=False)
+
+        data = request.data
+        if view.action == "batch_create_or_update":
+            items = data if isinstance(data, (list, tuple)) else []
+            requested_ids = [
+                item.get("id") for item in items
+                if isinstance(item, dict) and item.get("id")
+            ]
+            objs = (
+                list(view.queryset.filter(id__in=requested_ids))
+                if requested_ids else []
+            )
+            self._check_triggers(request, self.triggers_of(objs), write=True)
+            trigger_ids = self._trigger_ids_from_data(items)
+            if trigger_ids:
+                self._check_trigger_ids(request, trigger_ids, write=True)
+            found_ids = {obj.id for obj in objs}
+            has_new = any(
+                not (isinstance(item, dict) and item.get("id") in found_ids)
+                for item in items
+            )
+            if has_new and not trigger_ids:
+                # 新建无归属 ActionSchema：退化为触发器新建权限
+                return self.iam_auth(request, ["triggers_create"])
+            return True
+
+        if getattr(view, "detail", False):
+            trigger_ids = self._trigger_ids_from_data(data)
+            if trigger_ids:
+                self._check_trigger_ids(request, trigger_ids, write=True)
+            return True
+
+        if view.action in ("create", "batch_create"):
+            trigger_ids = self._trigger_ids_from_data(data)
+            if trigger_ids:
+                return self._check_trigger_ids(request, trigger_ids, write=True)
+            # ActionSchema 独立创建不带 trigger_id：退化为触发器新建权限
+            return self.iam_auth(request, ["triggers_create"])
+
+        return False
+
+    def has_object_permission(self, request, view, obj, **kwargs):
+        if view.action in getattr(view, "permission_free_actions", []):
+            return True
+        write = request.method not in permissions.SAFE_METHODS
+        if view.action in ("retrieve", "list"):
+            write = False
+        triggers = self.triggers_of([obj])
+        if not triggers:
+            # 无归属的存量软删残留（孤儿规则/动作配置）拒绝对象访问
+            return False
+        return self._check_triggers(request, triggers, write=write)
